@@ -13,3 +13,5 @@ Tengo una función que actualiza el estado del sistema, pero puede ser llamada p
 Podrias ponernos un ejemplo de implementación de kafka?
 Como añado una base de datos SQLite a mi fichero WM_Central.py?
 Como seria el flujo de publicar y recibir mensajes por Kafka?
+Ya he subido la segunda parte de la practica en el file.pdf. No me lo hagas simplemente explicame como quedaría la estructura de front con Node.js y de API_Central
+Como configuro la https de front

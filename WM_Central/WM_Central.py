@@ -1,8 +1,7 @@
 import argparse, os, socket, threading, time, uuid
 from collections import deque
 from datetime import datetime
-from http.server import ThreadingHTTPServer
-from panelHandler import *
+from api_central import iniciar_api
 from station import *
 from monitorConnection import *
 from kafkaBus import *
@@ -69,6 +68,9 @@ class Central: # Clase central que contiene la DB y KAFKA bus
         self.lock = threading.RLock()
         self.stations = {}
         self.messages = deque(maxlen=200)
+        self.weather_alerts = set()   # WS con alerta climática (aparte de 'blocked')
+        self.keys = {}                # ws_id -> clave simétrica (pendiente de implementar)
+        self.auditoria = None         # se asigna al arrancar la API
         self._load_stations()
 
 ####FUNCIONES ÚTILES
@@ -112,6 +114,67 @@ class Central: # Clase central que contiene la DB y KAFKA bus
     def operator_exists(self, id):
         return bool(self.db.query("SELECT 1 FROM operators WHERE id = ?", (id,)))
 
+####Auditoría
+    def audit(self, who, ip, action, detail=""):
+        if self.auditoria is None:
+            return
+        try:
+            self.auditoria.registrar(who, ip, action, detail)
+        except Exception as e:
+            self.log(f"Error guardando auditoría: {e}")
+
+    @staticmethod
+    def _ip(conn):
+        try:
+            return conn.sock.getpeername()[0]
+        except (OSError, AttributeError):
+            return "-"
+
+####Métodos que usa API_Central
+    def estado(self):
+        return self.panel_state()
+
+    def operadores(self):
+        with self.lock:
+            active = {st.session["operator_id"]: st.ws_id
+                      for st in self.stations.values() if st.session}
+        return [{"operator_id": r["id"], "watering_ws": active.get(r["id"])}
+                for r in self.db.query("SELECT id FROM operators ORDER BY id")]
+
+    def alerta_climatica(self, ws_id, active):
+        with self.lock:
+            st = self.stations.get(ws_id)
+            if st is None:
+                return False
+            if active == (ws_id in self.weather_alerts):
+                return True  # sin cambios: WM_W repite el aviso cada 4 s
+            if active:
+                self.weather_alerts.add(ws_id)
+                self._abort_pending(st, "alerta climática")
+                if not st.session:  # si está regando, se para al terminar
+                    self.send_command(ws_id, "BLOCK")
+                self.log(f"{ws_id}: ALERTA climática de WM_W")
+            else:
+                self.weather_alerts.discard(ws_id)
+                if not st.blocked and not st.session:
+                    self.send_command(ws_id, "ACTIVATE")
+                self.log(f"{ws_id}: FIN de la alerta climática")
+            self.publish_status()
+            return True
+
+    def cambiar_estado(self, ws_id, action):
+        ok, _ = self.admin_command(action, ws_id)
+        return ok
+
+    def revocar_clave(self, ws_id):
+        with self.lock:
+            if ws_id not in self.stations:
+                return False
+            self.keys.pop(ws_id, None)
+            self.block(ws_id)
+            self.log(f"{ws_id}: clave REVOCADA")
+            return True
+
 ####Eventos para FO
     def fo_event(self, operator_id, request_id, ws_id, event, msg, final=False, log=True, **extra):
         if log:
@@ -140,7 +203,11 @@ class Central: # Clase central que contiene la DB y KAFKA bus
                 out.append({
                     "ws_id": st.ws_id,
                     "location": st.location,
-                    "status": st.status,
+                    "status": (OUT_OF_SERVICE if st.ws_id in self.weather_alerts
+                               and st.status == AVAILABLE else st.status),
+                    "registered": True,
+                    "has_key": st.ws_id in self.keys,
+                    "weather_alert": st.ws_id in self.weather_alerts,
                     "flow": round(st.flow, 1) if s else 0.0,
                     "volume": round(st.volume, 1) if s else 0.0,
                     "operator_id": s["operator_id"] if s else None,
@@ -167,6 +234,8 @@ class Central: # Clase central que contiene la DB y KAFKA bus
             return "la WS presenta una fuga"
         if st.blocked:
             return "la WS está fuera de servicio"
+        if st.ws_id in self.weather_alerts:
+            return "la WS está fuera de servicio por alerta climática"
         if st.session or st.pending:
             return "la WS está ocupada con otro riego"
         return None
@@ -194,8 +263,9 @@ class Central: # Clase central que contiene la DB y KAFKA bus
                 self.log(f"{ws_id}: ALTA de nueva WS en '{location}'")
             else:
                 self.log(f"{ws_id}: autenticada y conectada ('{st.location}')")
-            if st.blocked:
+            if st.blocked or (ws_id in self.weather_alerts and not st.session):
                 self.send_command(ws_id, "BLOCK")
+            self.audit(ws_id, self._ip(conn), "ALTA" if new else "AUTENTICACION", st.location)
             self.publish_status()
             return True, ("alta" if new else "autenticada")
  
@@ -207,6 +277,7 @@ class Central: # Clase central que contiene la DB y KAFKA bus
             st.conn = None
             st.leak = False
             self.log(f"{ws_id}: DESCONECTADA")
+            self.audit(ws_id, self._ip(conn), "DESCONEXION")
             self._abort_pending(st, "la WS se ha desconectado")
             self._close_session(st, "DESCONEXION")
             st.flow = st.volume = 0.0
@@ -241,6 +312,7 @@ class Central: # Clase central que contiene la DB y KAFKA bus
             if st is None:
                 return
             st.leak = True
+            self.audit(ws_id, self._ip(st.conn), "FUGA")
             self._abort_pending(st, "fuga detectada en la WS")
             if st.session:
                 self._close_session(st, "FUGA")
@@ -253,6 +325,7 @@ class Central: # Clase central que contiene la DB y KAFKA bus
             if st is None:
                 return
             st.leak = False
+            self.audit(ws_id, self._ip(st.conn), "FIN_FUGA")
             self.log(f"{ws_id}: avería resuelta, la WS vuelve a estar {st.status}")
             self.publish_status()
 
@@ -312,6 +385,8 @@ class Central: # Clase central que contiene la DB y KAFKA bus
         total = st.volume
         st.session = None
         st.flow = st.volume = 0.0
+        if st.ws_id in self.weather_alerts:  # riego terminado: ahora sí se para
+            self.send_command(st.ws_id, "BLOCK")
         self.db.execute(
             "INSERT INTO irrigations(ws_id, operator_id, request_id, started_at, ended_at,"
             " duration_s, volume_l, end_reason) VALUES(?,?,?,?,?,?,?,?)",
@@ -401,7 +476,8 @@ class Central: # Clase central que contiene la DB y KAFKA bus
             st = self.stations[ws_id]
             st.blocked = False
             self.db.execute("UPDATE watering_stations SET blocked = 0 WHERE id = ?", (ws_id,))
-            self.send_command(ws_id, "ACTIVATE")
+            if ws_id not in self.weather_alerts:
+                self.send_command(ws_id, "ACTIVATE")
             self.log(f"{ws_id}: ACTIVADA por CENTRAL ({st.status})")
             self.publish_status()
  
@@ -513,11 +589,13 @@ class Central: # Clase central que contiene la DB y KAFKA bus
                 return
 
 
-def start_panel(central, port, token=None):
-    handler = type("BoundPanelHandler", (PanelHandler,), {"central": central, "token": token})
-    server = ThreadingHTTPServer(("0.0.0.0", port), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server.server_address[1]
+def start_panel(central, port, db_path, token=None):
+    if token:
+        os.environ.setdefault("API_TOKEN", token)    # reutiliza tu PANEL_TOKEN
+        os.environ.setdefault("ADMIN_TOKEN", token)
+    api = iniciar_api(central, db_path, port)
+    central.auditoria = api.auditoria
+    return api
 
 def main():
     env = os.environ.get
@@ -559,7 +637,8 @@ def main():
     threading.Thread(target=status_loop, daemon=True).start()
  
     sock_port = central.start_socket_server(args.socket_port)
-    web_port = start_panel(central, args.web_port, args.panel_token)
+    api = start_panel(central, args.web_port, args.db, args.panel_token)
+    web_port = api.server_address[1]
     central.log(f"Sockets en :{sock_port} | Panel web en :{web_port} | Kafka en {args.broker}")
  
     try:
