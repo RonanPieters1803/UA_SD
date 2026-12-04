@@ -186,10 +186,13 @@ def simular_averia() -> None:
 
 
 def menu_operario() -> None:
+    log_engine("Comandos: estado | averia | recuperar | on | off | stop | start [seg] | clave_falsa | clave <b64>")
     while True:
         try:
-            print("\nComandos: averia | recuperar | on | off | stop | start [seg] | clave_falsa | clave <b64>")
-            opcion = input("Engine> ").strip()
+            with console_lock:
+                sys.stdout.write(f"\r\033[K{PROMPT_TEXT}")
+                sys.stdout.flush()
+            opcion = input().strip()
         except EOFError:
             return
         if not opcion:
@@ -197,7 +200,13 @@ def menu_operario() -> None:
         partes = opcion.split(maxsplit=1)
         comando = partes[0].lower()
 
-        if comando == "averia":
+        if comando == "estado":
+            regando = "SÍ" if (irrigacion_thread and irrigacion_thread.is_alive()) else "NO"
+            hab = "HABILITADO (ON)" if sistema_habilitado else "BLOQUEADO (OFF)"
+            av = "AVERIADO" if averia_engine.is_set() else "OK"
+            clave_ok = "ACTIVA" if cipher is not None else "SIN CLAVE / REVOCADA"
+            log_engine(f"[ESTADO {ID}] Sistema: {hab} | Hardware: {av} | Clave: {clave_ok} | Regando: {regando}")
+        elif comando == "averia":
             simular_averia()
         elif comando == "recuperar":
             averia_engine.clear()
@@ -264,6 +273,11 @@ def responder_heartbeat() -> None:
 
 def enviar_telemetria(operario: str, segundo: int) -> None:
     volumen_acumulado = float((caudal_l_min * Decimal(segundo) / Decimal(60)).quantize(Decimal("0.000001")))
+    total_txt = f"{tiempo}s" if tiempo != -1 else "ilimitado"
+    log_engine(
+        f"[RIEGO {ID}] Operario: {operario} | Tiempo: {segundo}s/{total_txt} | "
+        f"Caudal: {caudal_l_min} L/min | Acumulado: {volumen_acumulado:.3f} L"
+    )
     mensaje = {
         "ws_id": ID,
         "event": "FLOW",
@@ -411,6 +425,15 @@ def escuchar_kafka() -> None:
         if monitor_socket:
             monitor_socket.close()
 
+console_lock = threading.Lock()
+PROMPT_TEXT = "Engine> "
+
+def log_engine(mensaje: str) -> None:
+    """Imprime telemetría o eventos en tiempo real sin romper la línea de entrada del usuario."""
+    with console_lock:
+        # \r lleva el cursor al inicio de la línea, \033[K borra 'Engine> '
+        sys.stdout.write(f"\r\033[K{mensaje}\n{PROMPT_TEXT}")
+        sys.stdout.flush()
 
 escuchar_monitor()
 escuchar_kafka()

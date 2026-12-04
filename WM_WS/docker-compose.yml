@@ -1,348 +1,539 @@
-version: '3.8'
+x-monitor-base: &monitor-base
+  build: .
+  image: wm_ws:latest
+  command: ["python", "WM_WS_M.py"]
+  stdin_open: true   # Equivalente a -i (mantiene STDIN abierto para el menú)
+  tty: true          # Equivalente a -t (asigna pseudo-TTY para códigos ANSI y prompt)
+  restart: unless-stopped
+  volumes:
+    - ./datos_ws:/app/data
 
-x-env: &common-env
-  KAFKA_HOST: zephyr.proxy.rlwy.net
-  KAFKA_PORT: "12362"
-  CENTRAL_HOST: caboose.proxy.rlwy.net
-  CENTRAL_PORT: "53982"
+x-engine-base: &engine-base
+  image: wm_ws:latest
+  command: ["python", "WM_WS_E.py"]
+  stdin_open: true   # Equivalente a -i
+  tty: true          # Equivalente a -t
+  restart: unless-stopped
 
 services:
-  # ================= ESTACIÓN 1 =================
-  monitor-1:
-    build: .
-    container_name: monitor_ws_1
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_1 "Parque de las Palmeras"
-    restart: unless-stopped
+  # --- WS-01 ---
+  monitor_01:
+    <<: *monitor-base
+    container_name: wm_monitor_01
+    environment:
+      WS_ID: "WS-01"
+      WS_LOCATION: "Alicante"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws01]
+  engine_01:
+    <<: *engine-base
+    container_name: wm_engine_01
+    depends_on: [monitor_01]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_01"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "12.0"
+    networks: [net_ws01]
 
-  engine-1:
-    build: .
-    container_name: engine_ws_1
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-1
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-1 6000 15.5
-    restart: unless-stopped
+  # --- WS-02 ---
+  monitor_02:
+    <<: *monitor-base
+    container_name: wm_monitor_02
+    environment:
+      WS_ID: "WS-02"
+      WS_LOCATION: "Madrid"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws02]
+  engine_02:
+    <<: *engine-base
+    container_name: wm_engine_02
+    depends_on: [monitor_02]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_02"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "15.5"
+    networks: [net_ws02]
 
-  # ================= ESTACIÓN 2 =================
-  monitor-2:
-    build: .
-    container_name: monitor_ws_2
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_2 "Jardín Central"
-    restart: unless-stopped
+  # --- WS-03 ---
+  monitor_03:
+    <<: *monitor-base
+    container_name: wm_monitor_03
+    environment:
+      WS_ID: "WS-03"
+      WS_LOCATION: "Valencia"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws03]
+  engine_03:
+    <<: *engine-base
+    container_name: wm_engine_03
+    depends_on: [monitor_03]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_03"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "10.0"
+    networks: [net_ws03]
 
-  engine-2:
-    build: .
-    container_name: engine_ws_2
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-2
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-2 6000 12.0
-    restart: unless-stopped
+  # --- WS-04 ---
+  monitor_04:
+    <<: *monitor-base
+    container_name: wm_monitor_04
+    environment:
+      WS_ID: "WS-04"
+      WS_LOCATION: "Barcelona"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws04]
+  engine_04:
+    <<: *engine-base
+    container_name: wm_engine_04
+    depends_on: [monitor_04]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_04"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "18.0"
+    networks: [net_ws04]
 
-  # ================= ESTACIÓN 3 =================
-  monitor-3:
-    build: .
-    container_name: monitor_ws_3
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_3 "Zona Norte"
-    restart: unless-stopped
+  # --- WS-05 ---
+  monitor_05:
+    <<: *monitor-base
+    container_name: wm_monitor_05
+    environment:
+      WS_ID: "WS-05"
+      WS_LOCATION: "Sevilla"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws05]
+  engine_05:
+    <<: *engine-base
+    container_name: wm_engine_05
+    depends_on: [monitor_05]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_05"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "14.2"
+    networks: [net_ws05]
 
-  engine-3:
-    build: .
-    container_name: engine_ws_3
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-3
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-3 6000 18.0
-    restart: unless-stopped
+  # --- WS-06 ---
+  monitor_06:
+    <<: *monitor-base
+    container_name: wm_monitor_06
+    environment:
+      WS_ID: "WS-06"
+      WS_LOCATION: "Bilbao"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws06]
+  engine_06:
+    <<: *engine-base
+    container_name: wm_engine_06
+    depends_on: [monitor_06]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_06"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "11.5"
+    networks: [net_ws06]
 
-  # ================= ESTACIÓN 4 =================
-  monitor-4:
-    build: .
-    container_name: monitor_ws_4
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_4 "Parque del Retiro"
-    restart: unless-stopped
+  # --- WS-07 ---
+  monitor_07:
+    <<: *monitor-base
+    container_name: wm_monitor_07
+    environment:
+      WS_ID: "WS-07"
+      WS_LOCATION: "Malaga"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws07]
+  engine_07:
+    <<: *engine-base
+    container_name: wm_engine_07
+    depends_on: [monitor_07]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_07"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "13.0"
+    networks: [net_ws07]
 
-  engine-4:
-    build: .
-    container_name: engine_ws_4
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-4
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-4 6000 10.5
-    restart: unless-stopped
+  # --- WS-08 ---
+  monitor_08:
+    <<: *monitor-base
+    container_name: wm_monitor_08
+    environment:
+      WS_ID: "WS-08"
+      WS_LOCATION: "Zaragoza"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws08]
+  engine_08:
+    <<: *engine-base
+    container_name: wm_engine_08
+    depends_on: [monitor_08]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_08"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "16.0"
+    networks: [net_ws08]
 
-  # ================= ESTACIÓN 5 =================
-  monitor-5:
-    build: .
-    container_name: monitor_ws_5
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_5 "Paseo Marítimo"
-    restart: unless-stopped
+  # --- WS-09 ---
+  monitor_09:
+    <<: *monitor-base
+    container_name: wm_monitor_09
+    environment:
+      WS_ID: "WS-09"
+      WS_LOCATION: "Murcia"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws09]
+  engine_09:
+    <<: *engine-base
+    container_name: wm_engine_09
+    depends_on: [monitor_09]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_09"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "12.5"
+    networks: [net_ws09]
 
-  engine-5:
-    build: .
-    container_name: engine_ws_5
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-5
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-5 6000 22.0
-    restart: unless-stopped
+  # --- WS-10 ---
+  monitor_10:
+    <<: *monitor-base
+    container_name: wm_monitor_10
+    environment:
+      WS_ID: "WS-10"
+      WS_LOCATION: "Palma"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws10]
+  engine_10:
+    <<: *engine-base
+    container_name: wm_engine_10
+    depends_on: [monitor_10]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_10"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "14.8"
+    networks: [net_ws10]
 
-  # ================= ESTACIÓN 6 =================
-  monitor-6:
-    build: .
-    container_name: monitor_ws_6
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_6 "Plaza Mayor"
-    restart: unless-stopped
+  # --- WS-11 ---
+  monitor_11:
+    <<: *monitor-base
+    container_name: wm_monitor_11
+    environment:
+      WS_ID: "WS-11"
+      WS_LOCATION: "Granada"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws11]
+  engine_11:
+    <<: *engine-base
+    container_name: wm_engine_11
+    depends_on: [monitor_11]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_11"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "11.0"
+    networks: [net_ws11]
 
-  engine-6:
-    build: .
-    container_name: engine_ws_6
-    stdin_open: true
-    tty: true
-    depends_on:
-      - monitor-6
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-6 6000 14.5
-    restart: unless-stopped
+  # --- WS-12 ---
+  monitor_12:
+    <<: *monitor-base
+    container_name: wm_monitor_12
+    environment:
+      WS_ID: "WS-12"
+      WS_LOCATION: "Vigo"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws12]
+  engine_12:
+    <<: *engine-base
+    container_name: wm_engine_12
+    depends_on: [monitor_12]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_12"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "19.0"
+    networks: [net_ws12]
 
-  # ================= ESTACIÓN 7 =================
-  monitor-7:
-    build: .
-    container_name: monitor_ws_7
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_7 "Jardín Botánico"
-    restart: unless-stopped
+  # --- WS-13 ---
+  monitor_13:
+    <<: *monitor-base
+    container_name: wm_monitor_13
+    environment:
+      WS_ID: "WS-13"
+      WS_LOCATION: "Gijon"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws13]
+  engine_13:
+    <<: *engine-base
+    container_name: wm_engine_13
+    depends_on: [monitor_13]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_13"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "17.5"
+    networks: [net_ws13]
 
-  engine-7:
-    build: .
-    container_name: engine_ws_7
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-7
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-7 6000 16.0
-    restart: unless-stopped
+  # --- WS-14 ---
+  monitor_14:
+    <<: *monitor-base
+    container_name: wm_monitor_14
+    environment:
+      WS_ID: "WS-14"
+      WS_LOCATION: "Cordoba"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws14]
+  engine_14:
+    <<: *engine-base
+    container_name: wm_engine_14
+    depends_on: [monitor_14]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_14"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "10.5"
+    networks: [net_ws14]
 
-  # ================= ESTACIÓN 8 =================
-  monitor-8:
-    build: .
-    container_name: monitor_ws_8
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_8 "Parque Sur"
-    restart: unless-stopped
+  # --- WS-15 ---
+  monitor_15:
+    <<: *monitor-base
+    container_name: wm_monitor_15
+    environment:
+      WS_ID: "WS-15"
+      WS_LOCATION: "Valladolid"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws15]
+  engine_15:
+    <<: *engine-base
+    container_name: wm_engine_15
+    depends_on: [monitor_15]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_15"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "13.4"
+    networks: [net_ws15]
 
-  engine-8:
-    build: .
-    container_name: engine_ws_8
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-8
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-8 6000 13.5
-    restart: unless-stopped
+  # --- WS-16 ---
+  monitor_16:
+    <<: *monitor-base
+    container_name: wm_monitor_16
+    environment:
+      WS_ID: "WS-16"
+      WS_LOCATION: "Pamplona"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws16]
+  engine_16:
+    <<: *engine-base
+    container_name: wm_engine_16
+    depends_on: [monitor_16]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_16"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "15.0"
+    networks: [net_ws16]
 
-  # ================= ESTACIÓN 9 =================
-  monitor-9:
-    build: .
-    container_name: monitor_ws_9
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_9 "Jardines de la Reina"
-    restart: unless-stopped
+  # --- WS-17 ---
+  monitor_17:
+    <<: *monitor-base
+    container_name: wm_monitor_17
+    environment:
+      WS_ID: "WS-17"
+      WS_LOCATION: "Santander"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws17]
+  engine_17:
+    <<: *engine-base
+    container_name: wm_engine_17
+    depends_on: [monitor_17]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_17"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "16.2"
+    networks: [net_ws17]
 
-  engine-9:
-    build: .
-    container_name: engine_ws_9
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-9
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-9 6000 17.5
-    restart: unless-stopped
+  # --- WS-18 ---
+  monitor_18:
+    <<: *monitor-base
+    container_name: wm_monitor_18
+    environment:
+      WS_ID: "WS-18"
+      WS_LOCATION: "San Sebastian"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws18]
+  engine_18:
+    <<: *engine-base
+    container_name: wm_engine_18
+    depends_on: [monitor_18]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_18"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "14.0"
+    networks: [net_ws18]
 
-  # ================= ESTACIÓN 10 =================
-  monitor-10:
-    build: .
-    container_name: monitor_ws_10
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_10 "Bulevar Central"
-    restart: unless-stopped
+  # --- WS-19 ---
+  monitor_19:
+    <<: *monitor-base
+    container_name: wm_monitor_19
+    environment:
+      WS_ID: "WS-19"
+      WS_LOCATION: "Salamanca"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws19]
+  engine_19:
+    <<: *engine-base
+    container_name: wm_engine_19
+    depends_on: [monitor_19]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_19"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "11.8"
+    networks: [net_ws19]
 
-  engine-10:
-    build: .
-    container_name: engine_ws_10
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-10
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-10 6000 11.0
-    restart: unless-stopped
+  # --- WS-20 ---
+  monitor_20:
+    <<: *monitor-base
+    container_name: wm_monitor_20
+    environment:
+      WS_ID: "WS-20"
+      WS_LOCATION: "Toledo"
+      MONITOR_PORT: "6000"
+      CENTRAL_IP: "${CENTRAL_IP}"
+      CENTRAL_PORT: "${CENTRAL_PORT}"
+      REGISTRY_URL: "${REGISTRY_URL}"
+      DATA_DIR: "/app/data"
+    networks: [net_ws20]
+  engine_20:
+    <<: *engine-base
+    container_name: wm_engine_20
+    depends_on: [monitor_20]
+    environment:
+      KAFKA_IP: "${KAFKA_IP}"
+      KAFKA_PORT: "${KAFKA_PORT}"
+      MONITOR_IP: "monitor_20"
+      MONITOR_PORT: "6000"
+      FLOW_RATE: "12.8"
+    networks: [net_ws20]
 
-  # ================= ESTACIÓN 11 =================
-  monitor-11:
-    build: .
-    container_name: monitor_ws_11
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_11 "Parque Oeste"
-    restart: unless-stopped
-
-  engine-11:
-    build: .
-    container_name: engine_ws_11
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-11
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-11 6000 19.0
-    restart: unless-stopped
-
-  # ================= ESTACIÓN 12 =================
-  monitor-12:
-    build: .
-    container_name: monitor_ws_12
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_12 "Jardín de los Poetas"
-    restart: unless-stopped
-
-  engine-12:
-    build: .
-    container_name: engine_ws_12
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-12
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-12 6000 14.0
-    restart: unless-stopped
-
-  # ================= ESTACIÓN 13 =================
-  monitor-13:
-    build: .
-    container_name: monitor_ws_13
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_13 "Parque del Agua"
-    restart: unless-stopped
-
-  engine-13:
-    build: .
-    container_name: engine_ws_13
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-13
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-13 6000 16.5
-    restart: unless-stopped
-
-  # ================= ESTACIÓN 14 =================
-  monitor-14:
-    build: .
-    container_name: monitor_ws_14
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_14 "Plaza de los Patos"
-    restart: unless-stopped
-
-  engine-14:
-    build: .
-    container_name: engine_ws_14
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-14
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-14 6000 12.5
-    restart: unless-stopped
-
-  # ================= ESTACIÓN 15 =================
-  monitor-15:
-    build: .
-    container_name: monitor_ws_15
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_15 "Jardines del Turia"
-    restart: unless-stopped
-
-  engine-15:
-    build: .
-    container_name: engine_ws_15
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-15
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-15 6000 21.0
-    restart: unless-stopped
-
-  # ================= ESTACIÓN 16 =================
-  monitor-16:
-    build: .
-    container_name: monitor_ws_16
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_16 "Zona Este"
-    restart: unless-stopped
-
-  engine-16:
-    build: .
-    container_name: engine_ws_16
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-16
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-16 6000 15.0
-    restart: unless-stopped
-
-  # ================= ESTACIÓN 17 =================
-  monitor-17:
-    build: .
-    container_name: monitor_ws_17
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_17 "Parque de los Olivos"
-    restart: unless-stopped
-
-  engine-17:
-    build: .
-    container_name: engine_ws_17
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-17
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-17 6000 13.0
-    restart: unless-stopped
-
-  # ================= ESTACIÓN 18 =================
-  monitor-18:
-    build: .
-    container_name: monitor_ws_18
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_18 "Bulevar Norte"
-    restart: unless-stopped
-
-  engine-18:
-    build: .
-    container_name: engine_ws_18
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-18
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-18 6000 18.5
-    restart: unless-stopped
-
-  # ================= ESTACIÓN 19 =================
-  monitor-19:
-    build: .
-    container_name: monitor_ws_19
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_19 "Plaza de la Paz"
-    restart: unless-stopped
-
-  engine-19:
-    build: .
-    container_name: engine_ws_19
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-19
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-19 6000 11.5
-    restart: unless-stopped
-
-  # ================= ESTACIÓN 20 =================
-  monitor-20:
-    build: .
-    container_name: monitor_ws_20
-    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_20 "Parque Tecnológico"
-    restart: unless-stopped
-
-  engine-20:
-    build: .
-    container_name: engine_ws_20
-    stdin_open: true  
-    tty: true         
-    depends_on:
-      - monitor-20
-    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-20 6000 20.5
-    restart: unless-stopped
+networks:
+  net_ws01:
+  net_ws02:
+  net_ws03:
+  net_ws04:
+  net_ws05:
+  net_ws06:
+  net_ws07:
+  net_ws08:
+  net_ws09:
+  net_ws10:
+  net_ws11:
+  net_ws12:
+  net_ws13:
+  net_ws14:
+  net_ws15:
+  net_ws16:
+  net_ws17:
+  net_ws18:
+  net_ws19:
+  net_ws20:
