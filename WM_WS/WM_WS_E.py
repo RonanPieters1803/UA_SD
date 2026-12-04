@@ -1,4 +1,5 @@
 import json
+import os
 import socket
 import sys
 import threading
@@ -14,22 +15,29 @@ TOPIC_WS_EVENTS = "wm_ws_events"
 # Constantes del protocolo de tramas
 STX, ETX = 0x02, 0x03
 
-if len(sys.argv) != 6:
+if len(sys.argv) == 6:
+    ip_kafka = sys.argv[1]
+    ip_monitor = sys.argv[3]
+    try:
+        port_kafka = int(sys.argv[2])
+        port_monitor = int(sys.argv[4])
+        caudal_l_min = Decimal(sys.argv[5])
+    except (ValueError, InvalidOperation) as error:
+        print(f"Puerto o caudal no valido: {error}")
+        sys.exit(1)
+elif len(sys.argv) == 1 and os.environ.get("KAFKA_IP"):
+    ip_kafka = os.environ["KAFKA_IP"]
+    port_kafka = int(os.environ.get("KAFKA_PORT", 9092))
+    ip_monitor = os.environ.get("MONITOR_IP", "127.0.0.1")
+    port_monitor = int(os.environ.get("MONITOR_PORT", 6000))
+    caudal_l_min = Decimal(os.environ.get("FLOW_RATE", "12.5"))
+else:
     print("Usar: WM_WS_E.py <ip_kafka> <puerto_kafka> <ip_monitor> <puerto_monitor> <caudal_l_min>")
-    sys.exit(1)
-
-ip_kafka = sys.argv[1]
-ip_monitor = sys.argv[3]
-try:
-    port_kafka = int(sys.argv[2])
-    port_monitor = int(sys.argv[4])
-    caudal_l_min = Decimal(sys.argv[5])
-except (ValueError, InvalidOperation) as error:
-    print(f"Puerto o caudal no valido: {error}")
     sys.exit(1)
 
 ID = ""
 cipher = None
+clave_simetrica_actual = None
 cipher_lock = threading.Lock()
 
 id_operario = ""
@@ -48,22 +56,25 @@ monitor_send_lock = threading.Lock()
 
 # --- GESTIÓN DE CIFRADO SIMÉTRICO ---
 def establecer_clave_simetrica(clave_b64: str) -> None:
-    global cipher
+    global cipher, clave_simetrica_actual
     with cipher_lock:
         try:
-            cipher = Fernet(clave_b64.encode("utf-8"))
-            print(f"[SEGURIDAD] Clave simétrica configurada correctamente para {ID}.")
+            clave_limpia = clave_b64.strip()
+            cipher = Fernet(clave_limpia.encode("utf-8"))
+            clave_simetrica_actual = clave_limpia
+            print(f"[SEGURIDAD] Clave simétrica activa para {ID}. Canal cifrado operativo.")
         except Exception as e:
             cipher = None
             print(f"[SEGURIDAD] Error configurando clave simétrica: {e}")
 
 
 def revocar_clave_simetrica() -> None:
-    global cipher
+    global cipher, clave_simetrica_actual
     with cipher_lock:
         cipher = None
+        clave_simetrica_actual = None
     detener_riego("CLAVE_REVOCADA")
-    print("[SEGURIDAD] Clave simétrica REVOCADA por Monitor/Central. Riegos detenidos hasta re-autenticación.")
+    print("[SEGURIDAD] Clave simétrica REVOCADA por Monitor/Central. WS fuera de servicio hasta re-autenticación.")
 
 
 def enviar_kafka_cifrado(diccionario: dict) -> None:
@@ -90,15 +101,29 @@ def descifrar_kafka_recibido(envoltorio: dict) -> dict | None:
     with cipher_lock:
         cifrador = cipher
     if cifrador is None:
+        print("[ERROR] Mensajes con WM_Central no comprensibles (sin clave simétrica activa).")
         return None
     payload_cifrado = envoltorio.get("payload")
     if not payload_cifrado:
+        print("[ERROR] Mensajes con WM_Central no comprensibles (mensaje sin cifrar rechazado).")
         return None
     try:
         datos_planos = cifrador.decrypt(payload_cifrado.encode("utf-8"))
         return json.loads(datos_planos.decode("utf-8"))
     except (InvalidToken, ValueError, UnicodeDecodeError):
-        print("[SEGURIDAD] Error descifrando comando de Central (clave inválida o mensaje manipulado).")
+        print("[ERROR] Mensajes con WM_Central no comprensibles. Clave simétrica incorrecta o mensaje alterado.")
+        # Notificar incidencia en claro controlada para que Central y Front muestren el aviso de clave inválida
+        if productor_kafka is not None and ID:
+            aviso = {
+                "ws_id": ID,
+                "event": "KEY_ERROR",
+                "message": f"Mensajes con WM_Central no comprensibles en {ID} (error de descifrado simétrico)",
+                "ts": time.time(),
+            }
+            try:
+                productor_kafka.send(TOPIC_WS_EVENTS, value=json.dumps(aviso).encode("utf-8"))
+            except Exception:
+                pass
         return None
 
 
@@ -163,19 +188,25 @@ def simular_averia() -> None:
 def menu_operario() -> None:
     while True:
         try:
-            print("\nComandos: averia | recuperar | on | off | stop | start [duracion_segundos]")
-            opcion = input("Engine> ").strip().lower()
+            print("\nComandos: averia | recuperar | on | off | stop | start [seg] | clave_falsa | clave <b64>")
+            opcion = input("Engine> ").strip()
         except EOFError:
             return
         if not opcion:
             continue
-        partes = opcion.split()
-        comando = partes[0]
+        partes = opcion.split(maxsplit=1)
+        comando = partes[0].lower()
 
         if comando == "averia":
             simular_averia()
         elif comando == "recuperar":
             averia_engine.clear()
+        elif comando == "clave_falsa":
+            # Genera una clave Fernet válida sintácticamente pero distinta a la de Central (para prueba de rúbrica)
+            establecer_clave_simetrica(Fernet.generate_key().decode("utf-8"))
+            print("[PRUEBA SEGURIDAD] Clave simétrica alterada localmente en Engine.")
+        elif comando == "clave" and len(partes) == 2:
+            establecer_clave_simetrica(partes[1])
         elif comando in ["on", "off", "stop"]:
             procesar_instruccion_kafka({"instruccion": comando.upper(), "id_operario": "MANUAL"})
         elif comando == "start":
@@ -367,7 +398,6 @@ def escuchar_kafka() -> None:
                 continue
             try:
                 envoltorio = json.loads(registro.value.decode("utf-8"))
-                # Comprobamos si el mensaje va dirigido a esta estación antes de descifrar
                 if envoltorio.get("ws_id") == ID:
                     mensaje_descifrado = descifrar_kafka_recibido(envoltorio)
                     if mensaje_descifrado:

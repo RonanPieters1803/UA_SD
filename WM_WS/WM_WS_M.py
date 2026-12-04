@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import socket
@@ -10,21 +11,32 @@ import requests
 # Desactivar avisos por certificado autofirmado en WM_Registry (HTTPS)
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-if len(sys.argv) not in (6, 7):
+# Soporte tanto por argumentos CLI como por variables de entorno (Docker)
+if len(sys.argv) in (6, 7):
+    port_monitor = int(sys.argv[1])
+    ip_central = sys.argv[2]
+    port_central = int(sys.argv[3])
+    ID = sys.argv[4]
+    localizacion = sys.argv[5]
+    url_registry = sys.argv[6] if len(sys.argv) == 7 else os.environ.get("REGISTRY_URL", "https://localhost:8443")
+elif len(sys.argv) == 1 and os.environ.get("WS_ID"):
+    port_monitor = int(os.environ.get("MONITOR_PORT", 6000))
+    ip_central = os.environ.get("CENTRAL_IP", "127.0.0.1")
+    port_central = int(os.environ.get("CENTRAL_PORT", 5000))
+    ID = os.environ["WS_ID"]
+    localizacion = os.environ.get("WS_LOCATION", "Sin ubicacion")
+    url_registry = os.environ.get("REGISTRY_URL", "https://localhost:8443")
+else:
     print("Usar: WM_WS_M.py <puerto_monitor> <ip_central> <puerto_central> <ID> <localizacion> [url_registry]")
     sys.exit(1)
 
-port_monitor = int(sys.argv[1])
-ip_central = sys.argv[2]
-port_central = int(sys.argv[3])
-ID = sys.argv[4]
-localizacion = sys.argv[5]
-url_registry = sys.argv[6] if len(sys.argv) == 7 else os.environ.get("REGISTRY_URL", "https://localhost:8443")
-
-FICHERO_CREDENCIALES = f"credenciales_{ID}.json"
+DATA_DIR = os.environ.get("DATA_DIR", ".")
+os.makedirs(DATA_DIR, exist_ok=True)
+FICHERO_CREDENCIALES = os.path.join(DATA_DIR, f"credenciales_{ID}.json")
 
 # Estado de credenciales y claves
 auth_token = None
+token_expires_at = None
 symmetric_key = None
 credenciales_lock = threading.Lock()
 
@@ -51,7 +63,7 @@ STX, ETX, ENQ, ACK, NACK, EOT = 0x02, 0x03, 0x05, 0x06, 0x15, 0x04
 
 # --- PERSISTENCIA LOCAL DE CREDENCIALES DEL REGISTRY ---
 def cargar_credenciales_locales():
-    global auth_token
+    global auth_token, token_expires_at
     if os.path.exists(FICHERO_CREDENCIALES):
         try:
             with open(FICHERO_CREDENCIALES, "r", encoding="utf-8") as f:
@@ -59,24 +71,37 @@ def cargar_credenciales_locales():
                 if data.get("ws_id") == ID and data.get("auth_token"):
                     with credenciales_lock:
                         auth_token = data["auth_token"]
+                        token_expires_at = data.get("expires_at")
                     intentar_auth_central.set()
-                    print(f"[INFO] Credenciales cargadas localmente desde {FICHERO_CREDENCIALES}.")
+                    exp_info = f" (expira: {token_expires_at})" if token_expires_at else ""
+                    print(f"[INFO] Credenciales cargadas desde {FICHERO_CREDENCIALES}{exp_info}.")
         except Exception as e:
             print(f"[WARN] No se pudieron leer las credenciales locales: {e}")
 
 
-def guardar_credenciales_locales(token: str):
-    global auth_token
+def guardar_credenciales_locales(token: str, expires_at: str | None = None):
+    global auth_token, token_expires_at
     with credenciales_lock:
         auth_token = token
+        token_expires_at = expires_at
     with open(FICHERO_CREDENCIALES, "w", encoding="utf-8") as f:
-        json.dump({"ws_id": ID, "location": localizacion, "auth_token": token}, f, indent=2)
+        json.dump(
+            {
+                "ws_id": ID,
+                "location": localizacion,
+                "auth_token": token,
+                "expires_at": expires_at,
+            },
+            f,
+            indent=2,
+        )
 
 
 def borrar_credenciales_locales():
-    global auth_token, symmetric_key
+    global auth_token, token_expires_at, symmetric_key
     with credenciales_lock:
         auth_token = None
+        token_expires_at = None
         symmetric_key = None
     if os.path.exists(FICHERO_CREDENCIALES):
         os.remove(FICHERO_CREDENCIALES)
@@ -90,17 +115,49 @@ def registrar_en_registry():
             f"{url_registry}/api/ws/register",
             json={"ws_id": ID, "location": localizacion},
             verify=False,
-            timeout=10,
+            timeout=8,
         )
         data = resp.json()
         if resp.status_code in (200, 201) and data.get("auth_token"):
-            guardar_credenciales_locales(data["auth_token"])
-            print(f"[REGISTRY] Alta completada. Credencial guardada en {FICHERO_CREDENCIALES}.")
+            exp = data.get("expires_at")
+            guardar_credenciales_locales(data["auth_token"], exp)
+            print(f"[REGISTRY] Alta completada (expira: {exp}). Guardado en {FICHERO_CREDENCIALES}.")
             intentar_auth_central.set()
         else:
-            print(f"[REGISTRY] Error en alta ({resp.status_code}): {data.get('error', data)}")
+            print(f"[REGISTRY] Alta denegada ({resp.status_code}): {data.get('error', data)}")
+    except requests.RequestException:
+        print("[ERROR] WM_Registry no responde.")
     except Exception as e:
-        print(f"[REGISTRY] Error de conexión HTTPS con WM_Registry: {e}")
+        print(f"[ERROR] WM_Registry no responde ({e}).")
+
+
+def renovar_token_en_registry():
+    with credenciales_lock:
+        token = auth_token
+    if not token:
+        print("[REGISTRY] No hay credenciales previas. Usa primero la opción 1 (Alta).")
+        return
+    print(f"[REGISTRY] Renovando token caducable para {ID} en {url_registry}...")
+    try:
+        resp = requests.put(
+            f"{url_registry}/api/ws/{ID}",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"location": localizacion, "renew_token": True},
+            verify=False,
+            timeout=8,
+        )
+        data = resp.json()
+        if resp.status_code == 200 and data.get("auth_token"):
+            exp = data.get("expires_at")
+            guardar_credenciales_locales(data["auth_token"], exp)
+            print(f"[REGISTRY] Token renovado correctamente (nueva expiración: {exp}).")
+            reautenticar_en_central()
+        else:
+            print(f"[REGISTRY] Error renovando token ({resp.status_code}): {data.get('error', data)}")
+    except requests.RequestException:
+        print("[ERROR] WM_Registry no responde.")
+    except Exception as e:
+        print(f"[ERROR] WM_Registry no responde ({e}).")
 
 
 def baja_en_registry():
@@ -114,16 +171,25 @@ def baja_en_registry():
             f"{url_registry}/api/ws/{ID}",
             headers={"Authorization": f"Bearer {token}"},
             verify=False,
-            timeout=10,
+            timeout=8,
         )
         if resp.status_code in (200, 204):
             borrar_credenciales_locales()
             revocar_clave_engine.set()
+            intentar_auth_central.clear()
+            with envio_central_lock:
+                if conexion_central_activa is not None:
+                    try:
+                        conexion_central_activa.close()
+                    except OSError:
+                        pass
             print(f"[REGISTRY] Baja completada para {ID}. Credenciales eliminadas.")
         else:
             print(f"[REGISTRY] Error en baja ({resp.status_code}): {resp.text}")
+    except requests.RequestException:
+        print("[ERROR] WM_Registry no responde.")
     except Exception as e:
-        print(f"[REGISTRY] Error de conexión HTTPS con WM_Registry: {e}")
+        print(f"[ERROR] WM_Registry no responde ({e}).")
 
 
 def reautenticar_en_central():
@@ -132,9 +198,8 @@ def reautenticar_en_central():
     if not token:
         print("[AUTH] No hay credenciales del Registry. Date de alta primero (opción 1).")
         return
-    print("[AUTH] Solicitando nueva autenticación y clave simétrica en WM_Central...")
+    print("[AUTH] Solicitando autenticación y nueva clave simétrica en WM_Central...")
     intentar_auth_central.set()
-    # Si ya había una conexión activa o bloqueada, forzamos reconexión limpia
     with envio_central_lock:
         if conexion_central_activa is not None:
             try:
@@ -148,8 +213,9 @@ def menu_monitor():
         print(f"\n--- MENÚ MONITOR ({ID} - {localizacion}) ---")
         print("1. Alta en WM_Registry (HTTPS)")
         print("2. Autenticar / Re-autenticar en WM_Central")
-        print("3. Baja en WM_Registry (HTTPS)")
-        print("4. Ver estado actual de claves")
+        print("3. Renovar token en WM_Registry (PUT)")
+        print("4. Baja en WM_Registry (HTTPS)")
+        print("5. Ver estado actual de credenciales y claves")
         try:
             opcion = input("Monitor> ").strip()
         except EOFError:
@@ -160,10 +226,12 @@ def menu_monitor():
         elif opcion == "2":
             reautenticar_en_central()
         elif opcion == "3":
-            baja_en_registry()
+            renovar_token_en_registry()
         elif opcion == "4":
+            baja_en_registry()
+        elif opcion == "5":
             with credenciales_lock:
-                t_ok = "SÍ" if auth_token else "NO"
+                t_ok = f"SÍ (expira: {token_expires_at or 'N/A'})" if auth_token else "NO"
                 k_ok = "ACTIVA" if symmetric_key else "NO DISPONIBLE / REVOCADA"
             print(f"  Credencial Registry: {t_ok} | Clave Simétrica Central: {k_ok}")
 
@@ -198,7 +266,7 @@ def recibir_trama(sock: socket.socket) -> str:
             break
         datos.append(b)
     if lrc(datos) != leer_byte(sock):
-        raise ValueError("Error LRC. Trama corrupta.")
+        raise ValueError("Mensajes con WM_Central no comprensibles.")
     return datos.decode("utf-8", errors="replace")
 
 
@@ -210,6 +278,8 @@ def enviar_mensaje_central(conexion, mensaje):
             respuesta = recibir_trama(conexion)
             conexion.sendall(bytes([ACK]))
             return respuesta
+    except ValueError as e:
+        print(f"[ERROR] {e}")
     except Exception as e:
         print(f"[CENTRAL] Error enviando mensaje '{mensaje}': {e}")
     return None
@@ -316,7 +386,7 @@ def escuchar_central():
                     resultado_autenticacion = "OK"
                     autenticacion_recibida.set()
                     actualizar_clave_engine.set()
-                    print(f"[CENTRAL] Autenticación exitosa. Clave simétrica recibida y lista para Engine.")
+                    print(f"[CENTRAL] Conexión y autenticación exitosas. Clave simétrica recibida.")
 
                     hb_thread = threading.Thread(
                         target=enviar_heartbeat_central,
@@ -336,11 +406,13 @@ def escuchar_central():
                     resultado_autenticacion = "KO"
                     autenticacion_recibida.set()
                     intentar_auth_central.clear()
-                    print(f"[CENTRAL] Autenticación DENEGADA: {respuesta}. Verifica tu alta en WM_Registry.")
+                    print(f"[CENTRAL] Autenticación DENEGADA: {respuesta}.")
+                    if respuesta and "caducado" in respuesta.lower():
+                        print("[SUGERENCIA] Usa la opción 3 del menú para renovar el token o la 1 para re-registrar.")
 
-        except (OSError, UnicodeError, ConnectionError) as error:
+        except (OSError, UnicodeError, ConnectionError):
             if resultado_autenticacion != "REVOKED":
-                print(f"[CENTRAL] Enlace caído: {error}. Reintento en 5 seg.")
+                print("[ERROR] Imposible conectar con WM_Central. Reintentando en 5 seg...")
         finally:
             with envio_central_lock:
                 if conexion_central_activa is conexion_central:
@@ -376,7 +448,6 @@ def servir_engine():
                             clave_actual = symmetric_key
 
                         if resultado_autenticacion == "OK" and clave_actual:
-                            # Enviamos ID + clave simétrica al Engine
                             conexion.sendall(empaquetar_trama(f"INIT#{ID}#{clave_actual}"))
                             actualizar_clave_engine.clear()
                             print(f"[ENGINE-SRV] INIT (ID + Clave Simétrica) enviado a Engine en {direccion}.")

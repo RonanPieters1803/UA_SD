@@ -1,0 +1,11 @@
+{
+  "ws_cities": {
+    "WS-01": "Alicante,ES",
+    "WS-02": "Madrid,ES"
+  },
+  "location_cities": {
+    "River Park": "Alicante,ES",
+    "Riverside Gardens": "Valencia,ES",
+    "Central Park": "Madrid,ES"
+  }
+}
