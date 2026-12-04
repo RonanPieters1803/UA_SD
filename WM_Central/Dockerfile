@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY WM_Central.py .
+COPY *.py .
 RUN mkdir -p /app/data
 ENV DB_PATH=/app/data/wm_central.db
 ENV SOCKET_PORT=5000
