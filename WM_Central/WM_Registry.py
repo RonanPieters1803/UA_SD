@@ -70,11 +70,6 @@ def asegurar_certificado_ssl(cert_path: str, key_path: str) -> None:
 
 
 class RegistryDB:
-    """
-    Compatible 100% con el esquema de database.py de WM_Central:
-    tabla watering_stations (id, location, blocked, registered_at)
-    ampliada con auth_token, token_expires_at y symmetric_key.
-    """
 
     def __init__(self, db_path: str, token_ttl: int = DEFAULT_TOKEN_TTL_SECONDS):
         folder = os.path.dirname(db_path)
