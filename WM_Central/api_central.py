@@ -156,6 +156,18 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     # ---------- botones del panel ----------
     def post(self, ruta):
+        # WM_W: POST /api/weather/alert  {"ws_id","city","alert","reason","temp_c","weather"}
+        if ruta == ["api", "weather", "alert"]:
+            if not self.autorizado("WEATHER_TOKEN", "WM_W"):
+                return
+            d = self.leer_json()
+            if not isinstance(d["alert"], bool):
+                raise ValueError("alert debe ser true o false")
+            temp = d.get("temp_c")
+            self.guardar_clima(str(d["ws_id"]), str(d.get("city", "")),
+                               None if temp is None else float(temp), d["alert"],
+                               str(d.get("reason", ""))[:200], str(d.get("weather", ""))[:50])
+            return
         if ruta not in (["api", "command"], ["api", "operators"]):
             return self.responder(404, {"error": "Ruta no encontrada"})
         if not self.autorizado("ADMIN_TOKEN", "admin"):
@@ -200,7 +212,8 @@ class ApiHandler(BaseHTTPRequestHandler):
                 return
             with self.server.cerrojo:
                 anterior = dict(self.server.clima.get(ruta[2], {}))
-            self.guardar_clima(ruta[2], anterior.get("city"), anterior.get("temp"), False)
+            self.guardar_clima(ruta[2], anterior.get("city", ""), anterior.get("temp"), False,
+                               "Alerta cancelada", anterior.get("weather", ""))
 
         # Administrador revoca la clave: DELETE /api/stations/<ws_id>/key
         elif len(ruta) == 4 and ruta[:2] == ["api", "stations"] and ruta[3] == "key":
@@ -211,18 +224,19 @@ class ApiHandler(BaseHTTPRequestHandler):
         else:
             self.responder(404, {"error": "Ruta no encontrada"})
 
-    def guardar_clima(self, ws_id, ciudad, temperatura, alerta):
+    def guardar_clima(self, ws_id, ciudad, temperatura, alerta, motivo="", clima=""):
         servidor = self.server
         with servidor.cerrojo:
             antes = servidor.clima.get(ws_id, {}).get("alert", False)
             # Se avisa siempre a Central: repetir el mismo aviso no debe tener efecto
-            if not servidor.central.alerta_climatica(ws_id, alerta):
+            if not servidor.central.alerta_climatica(ws_id, alerta, motivo):
                 return self.responder(404, {"error": "WS no encontrada"})
-            servidor.clima[ws_id] = {"city": ciudad, "temp": temperatura, "alert": alerta}
+            servidor.clima[ws_id] = {"city": ciudad, "temp": temperatura, "alert": alerta,
+                                     "reason": motivo, "weather": clima}
         if antes != alerta:  # solo se audita el cambio, no cada consulta de 4 s
             accion = "ALERTA_CLIMA" if alerta else "FIN_ALERTA_CLIMA"
             servidor.auditoria.registrar("WM_W", self.ip(), accion,
-                                         f"WS={ws_id} ciudad={ciudad} temp={temperatura}")
+                                         f"WS={ws_id} ciudad={ciudad} temp={temperatura} {motivo}")
         self.responder(200, {"ok": True})
 
     def ejecutar(self, quien, accion, ws_id, correcto):
