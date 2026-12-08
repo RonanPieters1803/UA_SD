@@ -141,7 +141,7 @@ class Central: # Clase central que contiene la DB y KAFKA bus
         return [{"operator_id": r["id"], "watering_ws": active.get(r["id"])}
                 for r in self.db.query("SELECT id FROM operators ORDER BY id")]
 
-    def alerta_climatica(self, ws_id, active):
+    def alerta_climatica(self, ws_id, active, reason=""):
         with self.lock:
             st = self.stations.get(ws_id)
             if st is None:
@@ -153,7 +153,7 @@ class Central: # Clase central que contiene la DB y KAFKA bus
                 self._abort_pending(st, "alerta climática")
                 if not st.session:  # si está regando, se para al terminar
                     self.send_command(ws_id, "BLOCK")
-                self.log(f"{ws_id}: ALERTA climática de WM_W")
+                self.log(f"{ws_id}: ALERTA climática de WM_W ({reason})")
             else:
                 self.weather_alerts.discard(ws_id)
                 if not st.blocked and not st.session:
