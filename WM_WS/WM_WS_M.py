@@ -519,8 +519,8 @@ def servir_engine():
 
 
 cargar_credenciales_locales()
-threading.Thread(target=menu_monitor, daemon=True).start()
+threading.Thread(target=servir_engine, daemon=True).start()
 threading.Thread(target=escuchar_central, daemon=True).start()
-servir_engine()
+menu_monitor()
 if cerrar_monitor.is_set():
     sys.exit(1)
