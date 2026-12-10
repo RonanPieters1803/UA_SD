@@ -1,0 +1,10 @@
+{
+  "ws_cities": {
+    "WS-01": "Alicante",
+    "WS-02": "Madrid"
+  },
+  "location_cities": {
+    "Alicante": "Alicante",
+    "Madrid": "Madrid"
+  }
+}

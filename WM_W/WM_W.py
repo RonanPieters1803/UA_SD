@@ -1,7 +1,6 @@
 import argparse
 import json
 import os
-import sys
 import threading
 import time
 import urllib3
@@ -16,35 +15,45 @@ RAIN_CONDITIONS = {"Rain", "Drizzle", "Thunderstorm", "Snow"}
 
 
 class WeatherControlOffice:
-    def __init__(self, api_central_url: str, openweather_key: str, cities_file: str | None = None, central_token: str | None = None):
+    def __init__(
+        self,
+        api_central_url: str,
+        openweather_key: str,
+        cities_file: str | None = None,
+        api_token: str | None = None,
+        weather_token: str | None = None,
+    ):
         self.api_central_url = api_central_url.rstrip("/")
         self.openweather_key = openweather_key.strip()
         self.cities_file = cities_file
-        self.central_token = central_token
+        self.api_token = (api_token or "").strip()
+        # Si no se pasa WEATHER_TOKEN aparte, reutiliza api_token por comodidad
+        self.weather_token = (weather_token or api_token or "").strip()
 
         self.lock = threading.Lock()
         self.running = threading.Event()
         self.running.set()
 
-        # Mapeos en memoria:
-        # manual_ws_city: {"WS-01": "Oslo"} -> sobrescribe la ciudad de una WS concreta en caliente
-        # location_city:  {"River Park": "Alicante"} -> mapea nombres de parques de Central a ciudades reales
         self.manual_ws_city: dict[str, str] = {}
         self.location_city: dict[str, str] = {}
         self.stations_from_central: list[dict] = []
 
-        # Estado de alerta previo por ws_id para notificar cambios o mantener sincronizada a Central
-        # ws_id -> {"alert": bool, "city": str, "reason": str, "temp": float, "weather": str}
         self.last_status: dict[str, dict] = {}
         self.last_weather_cache: dict[str, dict] = {}
 
         if self.cities_file:
             self.cargar_fichero_ciudades(self.cities_file, silent=True)
 
-    def _headers_central(self) -> dict:
+    def _headers_lectura(self) -> dict:
         headers = {"Content-Type": "application/json"}
-        if self.central_token:
-            headers["X-Token"] = self.central_token
+        if self.api_token:
+            headers["X-Token"] = self.api_token
+        return headers
+
+    def _headers_clima(self) -> dict:
+        headers = {"Content-Type": "application/json"}
+        if self.weather_token:
+            headers["X-Token"] = self.weather_token
         return headers
 
     # --- GESTIÓN DE CONFIGURACIÓN Y CIUDADES EN TIEMPO REAL ---
@@ -60,7 +69,6 @@ class WeatherControlOffice:
                 if isinstance(data.get("ws_cities"), dict):
                     self.manual_ws_city.update({str(k): str(v) for k, v in data["ws_cities"].items()})
                 elif isinstance(data, dict):
-                    # Permite formato plano {"WS-01": "Madrid", "River Park": "Alicante"}
                     for k, v in data.items():
                         if isinstance(v, str):
                             self.manual_ws_city[str(k)] = v
@@ -92,7 +100,6 @@ class WeatherControlOffice:
             return
         with self.lock:
             self.manual_ws_city[ws_id] = city
-            # Forzamos reevaluación inmediata limpiando el estado previo
             self.last_status.pop(ws_id, None)
         self.guardar_fichero_ciudades()
         print(f"[{APP_NAME}] Ciudad actualizada en caliente: {ws_id} -> '{city}'", flush=True)
@@ -110,7 +117,6 @@ class WeatherControlOffice:
         print(f"[{APP_NAME}] Todas las WS asignadas a la ciudad '{city}'.", flush=True)
 
     def _resolver_objetivos(self) -> dict[str, str]:
-        """Devuelve {ws_id: ciudad_openweather} combinando Central + overrides manuales."""
         with self.lock:
             objetivos: dict[str, str] = {}
             for st in self.stations_from_central:
@@ -124,7 +130,6 @@ class WeatherControlOffice:
                     objetivos[ws_id] = self.location_city[loc]
                 elif loc:
                     objetivos[ws_id] = loc
-            # Incluir también WS configuradas manualmente aunque aún no aparezcan en Central
             for ws_id, city in self.manual_ws_city.items():
                 objetivos[ws_id] = city
             return objetivos
@@ -134,7 +139,7 @@ class WeatherControlOffice:
         try:
             resp = requests.get(
                 f"{self.api_central_url}/api/state",
-                headers=self._headers_central(),
+                headers=self._headers_lectura(),
                 verify=False,
                 timeout=4,
             )
@@ -144,12 +149,22 @@ class WeatherControlOffice:
                 if isinstance(stations, list):
                     with self.lock:
                         self.stations_from_central = stations
+            elif resp.status_code == 401:
+                print(f"[{APP_NAME}] Token no válido leyendo /api/state (revisa API_TOKEN).", flush=True)
             else:
                 print(f"[{APP_NAME}] Error consultando API_Central ({resp.status_code}).", flush=True)
         except Exception:
             print(f"[{APP_NAME}] Imposible conectar con API_Central ({self.api_central_url}).", flush=True)
 
-    def notificar_alerta_central(self, ws_id: str, city: str, active: bool, reason: str, temp_c: float | None, weather_main: str) -> bool:
+    def notificar_alerta_central(
+        self,
+        ws_id: str,
+        city: str,
+        active: bool,
+        reason: str,
+        temp_c: float | None,
+        weather_main: str,
+    ) -> bool:
         payload = {
             "ws_id": ws_id,
             "city": city,
@@ -157,14 +172,12 @@ class WeatherControlOffice:
             "reason": reason,
             "temp_c": temp_c,
             "weather": weather_main,
-            "source": APP_NAME,
-            "ts": time.time(),
         }
         try:
             resp = requests.post(
                 f"{self.api_central_url}/api/weather/alert",
                 json=payload,
-                headers=self._headers_central(),
+                headers=self._headers_clima(),
                 verify=False,
                 timeout=4,
             )
@@ -172,6 +185,12 @@ class WeatherControlOffice:
                 estado_txt = f"ALERTA ACTIVADA ({reason})" if active else "ALERTA CANCELADA (clima favorable)"
                 print(f"[{APP_NAME}] -> API_Central [{ws_id} | {city}]: {estado_txt}", flush=True)
                 return True
+            elif resp.status_code == 401:
+                print(f"[{APP_NAME}] API_Central rechazó WEATHER_TOKEN (401). Configúralo en opción 5.", flush=True)
+                return False
+            elif resp.status_code == 404:
+                print(f"[{APP_NAME}] WS '{ws_id}' aún no registrada en WM_Central (404).", flush=True)
+                return False
             else:
                 print(f"[{APP_NAME}] API_Central rechazó notificación ({resp.status_code}): {resp.text}", flush=True)
                 return False
@@ -181,10 +200,6 @@ class WeatherControlOffice:
 
     # --- CONSULTA A OPENWEATHER ---
     def consultar_openweather(self, city: str) -> tuple[bool, float, str, str] | None:
-        """
-        Consulta OpenWeather para una ciudad.
-        Devuelve (hay_alerta, temp_celsius, condicion_main, motivo) o None si hay fallo de red/API.
-        """
         if not self.openweather_key:
             print(f"[{APP_NAME}] Falta OPENWEATHER_API_KEY. Configúrala en el menú (opción 4).", flush=True)
             return None
@@ -207,7 +222,6 @@ class WeatherControlOffice:
 
             data = resp.json()
             temp_c = float(data["main"]["temp"])
-            # Por seguridad, si alguien devolviera Kelvin (> 150), convertir a Celsius
             if temp_c > 150:
                 temp_c = round(temp_c - 273.15, 2)
 
@@ -251,7 +265,6 @@ class WeatherControlOffice:
             self.sincronizar_estaciones_central()
             objetivos = self._resolver_objetivos()
 
-            # Agrupar por ciudad para no gastar llamadas repetidas a OpenWeather si varias WS están en la misma ciudad
             resultados_por_ciudad: dict[str, tuple[bool, float, str, str] | None] = {}
             for city in set(objetivos.values()):
                 resultados_por_ciudad[city] = self.consultar_openweather(city)
@@ -265,7 +278,6 @@ class WeatherControlOffice:
                 with self.lock:
                     previo = self.last_status.get(ws_id)
 
-                # Notificamos si es la primera evaluación o si ha cambiado el estado de alerta/ciudad
                 if previo is None or previo["alert"] != hay_alerta or previo["city"] != city:
                     ok = self.notificar_alerta_central(ws_id, city, hay_alerta, motivo, temp_c, weather_main)
                     if ok:
@@ -284,7 +296,7 @@ class WeatherControlOffice:
                 break
             time.sleep(espera)
 
-    # --- MENÚ INTERACTIVO PARA SIMULACIÓN EN TIEMPO REAL ---
+    # --- MENÚ INTERACTIVO ---
     def menu_interactivo(self) -> None:
         while self.running.is_set():
             print(f"\n--- MENÚ WEATHER CONTROL OFFICE ({APP_NAME}) ---")
@@ -292,8 +304,9 @@ class WeatherControlOffice:
             print("2. Cambiar ciudad de TODAS las WS")
             print("3. Ver estado meteorológico y alertas actuales")
             print("4. Cambiar API_KEY de OpenWeather en tiempo real")
-            print("5. Recargar fichero de ciudades")
-            print("6. Salir")
+            print("5. Cambiar WEATHER_TOKEN de API_Central en tiempo real")
+            print("6. Recargar fichero de ciudades")
+            print("7. Salir")
             try:
                 opcion = input("WM_W> ").strip()
             except (EOFError, KeyboardInterrupt):
@@ -328,13 +341,18 @@ class WeatherControlOffice:
                 nueva_key = input("  Nueva OPENWEATHER_API_KEY: ").strip()
                 if nueva_key:
                     self.openweather_key = nueva_key
-                    print(f"[{APP_NAME}] API_KEY actualizada en caliente.", flush=True)
+                    print(f"[{APP_NAME}] OPENWEATHER_API_KEY actualizada en caliente.", flush=True)
             elif opcion == "5":
+                nuevo_tok = input("  Nuevo WEATHER_TOKEN: ").strip()
+                if nuevo_tok:
+                    self.weather_token = nuevo_tok
+                    print(f"[{APP_NAME}] WEATHER_TOKEN actualizado en caliente.", flush=True)
+            elif opcion == "6":
                 ruta = self.cities_file or input("  Ruta del fichero JSON: ").strip()
                 if ruta:
                     self.cities_file = ruta
                     self.cargar_fichero_ciudades(ruta)
-            elif opcion == "6":
+            elif opcion == "7":
                 self.running.clear()
                 return
 
@@ -348,15 +366,18 @@ def main():
                         help="API Key gratuita de OpenWeather")
     parser.add_argument("--cities-file", default=env("CITIES_FILE", "ciudades_ws.json"),
                         help="Fichero JSON opcional con mapeo WS -> Ciudad")
-    parser.add_argument("--token", default=env("PANEL_TOKEN"),
-                        help="Token opcional de autenticación contra API_Central")
+    parser.add_argument("--api-token", default=env("API_TOKEN", env("PANEL_TOKEN", "")),
+                        help="Token de lectura para GET /api/state")
+    parser.add_argument("--weather-token", default=env("WEATHER_TOKEN", ""),
+                        help="Token de escritura para POST /api/weather/alert")
     args = parser.parse_args()
 
     wmo = WeatherControlOffice(
         api_central_url=args.api_central,
         openweather_key=args.api_key,
         cities_file=args.cities_file,
-        central_token=args.token,
+        api_token=args.api_token,
+        weather_token=args.weather_token,
     )
 
     print(f"[{APP_NAME}] Iniciado | API_Central: {wmo.api_central_url} | Polling cada {POLL_INTERVAL}s", flush=True)
