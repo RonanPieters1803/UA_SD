@@ -2,12 +2,15 @@ const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const https = require("https");
+require("dotenv").config({
+  path: require("path").resolve(__dirname, "../.env")
+});
 
 const app = express();
-const PORT = Number(process.env.PORT || 3000);
-const API_URL = (process.env.API_URL || "http://localhost:8080").replace(/\/$/, "");
-const API_TOKEN = process.env.API_TOKEN || "";
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
+const PORT = process.env.PORT || 3000;
+const API_URL = process.env.API_URL;
+const API_TOKEN = process.env.API_TOKEN;
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN;
 const CERT_DIR = process.env.CERT_DIR || path.join(__dirname, "..", "certs");
 const REQUEST_TIMEOUT_MS = Number(process.env.API_TIMEOUT_MS || 5000);
 

@@ -8,8 +8,6 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
-from panelHandler import PANEL_HTML
-
 
 class Auditoria:
     """Registro estructurado: fecha, quién, desde dónde, acción y detalle."""
@@ -112,13 +110,10 @@ class ApiHandler(BaseHTTPRequestHandler):
     # ---------- consultas (Front y WM_W) ----------
     def get(self, ruta):
         if not ruta:
-            cuerpo = PANEL_HTML.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(cuerpo)))
-            self.end_headers()
-            self.wfile.write(cuerpo)
-            return
+            return self.responder(200, {
+                "service": "WM_Central",
+                "status": "ok"
+            })
         if not self.autorizado("API_TOKEN", "lector", obligatorio=False):
             return
         central, servidor = self.server.central, self.server
