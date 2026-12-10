@@ -14,7 +14,7 @@ from api_central import iniciar_api
 from station import *
 from monitorConnection import *
 from kafkaBus import *
-from database import *
+from database import DataBase
 
 APP_NAME = "WM_Central"
 
