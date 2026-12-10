@@ -53,6 +53,33 @@ INTERNAL_OPERATORS = {"CENTRAL", "MANUAL"}
 #### CARACTERES DEL SOCKET
 STX, ETX, ENQ, ACK, NACK, EOT = 0x02, 0x03, 0x05, 0x06, 0x15, 0x04
 
+def verificar_token_en_registry(ws_id: str, auth_token: str) -> tuple[bool, str]:
+    """Consulta WM_Registry por HTTPS/HTTP si el token no está en la BD local."""
+    registry_url = os.environ.get("REGISTRY_URL", "").rstrip("/")
+    if not registry_url:
+        return False, "WS no registrada en WM_Registry"
+
+    url = f"{registry_url}/api/ws/{ws_id}/verify"
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Bearer {auth_token}"},
+        method="GET",
+    )
+    ctx = ssl._create_unverified_context()
+    try:
+        with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if resp.status == 200 and data.get("ok"):
+                return True, data.get("location", ws_id)
+    except urllib.error.HTTPError as e:
+        try:
+            err_data = json.loads(e.read().decode("utf-8"))
+            return False, err_data.get("error", "WS no registrada en WM_Registry")
+        except Exception:
+            return False, "WS no registrada en WM_Registry"
+    except Exception:
+        return False, "Error conectando con WM_Registry"
+    return False, "WS no registrada en WM_Registry"
 
 def lrc(data: bytes) -> int:
     r = 0

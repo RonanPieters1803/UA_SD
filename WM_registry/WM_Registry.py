@@ -88,7 +88,6 @@ class RegistryDB:
 
     def _init_schema(self) -> None:
         with self.lock:
-            # Modo WAL para permitir acceso concurrente seguro entre WM_Registry y WM_Central
             self.conn.execute("PRAGMA journal_mode=WAL;")
             self.conn.execute("PRAGMA busy_timeout=10000;")
             self.conn.executescript("""
@@ -114,7 +113,6 @@ class RegistryDB:
                     end_reason  TEXT
                 );
             """)
-            # Migración segura de columnas para Release 2
             cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(watering_stations)")}
             if "auth_token" not in cols:
                 self.conn.execute("ALTER TABLE watering_stations ADD COLUMN auth_token TEXT")
@@ -134,6 +132,17 @@ class RegistryDB:
             expires.isoformat(timespec="seconds"),
         )
 
+    def _token_caducado(self, expires_at_str: str | None) -> bool:
+        if not expires_at_str:
+            return False
+        try:
+            exp_dt = datetime.datetime.fromisoformat(expires_at_str)
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=datetime.timezone.utc)
+            return datetime.datetime.now(datetime.timezone.utc) >= exp_dt
+        except ValueError:
+            return True
+
     def register_ws(self, ws_id: str, location: str) -> tuple[bool, int, dict]:
         ws_id = ws_id.strip()
         location = location.strip()
@@ -149,17 +158,7 @@ class RegistryDB:
             ).fetchone()
 
             if row is not None and row["auth_token"]:
-                # Permitir re-registro si el token anterior ya había caducado
-                caducado = False
-                if row["token_expires_at"]:
-                    try:
-                        exp_dt = datetime.datetime.fromisoformat(row["token_expires_at"])
-                        if exp_dt.tzinfo is None:
-                            exp_dt = exp_dt.replace(tzinfo=datetime.timezone.utc)
-                        caducado = datetime.datetime.now(datetime.timezone.utc) >= exp_dt
-                    except ValueError:
-                        caducado = True
-                if not caducado:
+                if not self._token_caducado(row["token_expires_at"]):
                     return False, 409, {
                         "ok": False,
                         "error": f"La estación {ws_id} ya está dada de alta con un token vigente",
@@ -193,6 +192,30 @@ class RegistryDB:
             "registered_at": now_iso,
             "expires_at": expires_iso,
             "ttl_seconds": self.token_ttl,
+        }
+
+    def verify_ws_token(self, ws_id: str, provided_token: str) -> tuple[bool, int, dict]:
+        """Valida que la estación esté dada de alta, coincida el token y no haya caducado."""
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT id, location, auth_token, token_expires_at FROM watering_stations WHERE id = ?",
+                (ws_id,),
+            ).fetchone()
+
+        if row is None or not row["auth_token"]:
+            return False, 404, {"ok": False, "error": f"WS {ws_id} no registrada en WM_Registry"}
+
+        if not hmac.compare_digest(row["auth_token"], provided_token):
+            return False, 401, {"ok": False, "error": "Token inválido"}
+
+        if self._token_caducado(row["token_expires_at"]):
+            return False, 401, {"ok": False, "error": "Token caducado"}
+
+        return True, 200, {
+            "ok": True,
+            "ws_id": row["id"],
+            "location": row["location"],
+            "expires_at": row["token_expires_at"],
         }
 
     def update_ws(self, ws_id: str, provided_token: str, new_location: str | None = None, renew_token: bool = True) -> tuple[bool, int, dict]:
@@ -319,6 +342,14 @@ class RegistryHTTPHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "service": APP_NAME})
         elif path == "/api/ws":
             self._send_json(200, {"ok": True, "stations": self.db.list_ws()})
+        elif path.startswith("/api/ws/") and path.endswith("/verify"):
+            ws_id = path[len("/api/ws/"):-len("/verify")].strip("/")
+            token = self._extract_bearer_token()
+            if not token:
+                self._send_json(401, {"ok": False, "error": "Falta cabecera Authorization: Bearer <auth_token>"})
+                return
+            _, status, resp = self.db.verify_ws_token(ws_id, token)
+            self._send_json(status, resp)
         elif path.startswith("/api/ws/"):
             ws_id = path[len("/api/ws/"):].strip()
             info = self.db.get_ws(ws_id)
