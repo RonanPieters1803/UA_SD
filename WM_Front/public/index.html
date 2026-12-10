@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101b2d">
+  <title>Water Management · Dashboard</title>
+  <style>
+    :root{font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#e8eef8;background:#0b1220;font-synthesis:none}
+    *{box-sizing:border-box}body{margin:0}header{padding:22px clamp(16px,4vw,48px);background:#101b2d;border-bottom:1px solid #26354d;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+    h1{font-size:clamp(20px,3vw,28px);margin:0}header p{margin:5px 0 0;color:#9eacc2;font-size:13px}
+    main{max-width:1500px;margin:auto;padding:24px clamp(14px,3vw,36px);display:grid;gap:20px}
+    .toolbar,.section-head,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    .muted{color:#93a3ba}.status{font-size:12px;padding:6px 10px;border-radius:20px;background:#24334a}.status.good{background:#123d32;color:#9af0c8}.status.bad{background:#4b2028;color:#ffc0c7}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+    .card,.panel{background:#121f33;border:1px solid #263750;border-radius:13px;padding:17px;min-width:0}
+    .metric small{display:block;color:#9eacc2;font-size:12px;text-transform:uppercase;letter-spacing:.06em}.metric strong{display:block;font-size:30px;margin-top:8px;font-variant-numeric:tabular-nums}
+    h2{font-size:16px;margin:0}.section-head{margin-bottom:14px}.section-head p{margin:4px 0 0;font-size:12px;color:#93a3ba}
+    .table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:780px}th,td{text-align:left;padding:11px 10px;border-bottom:1px solid #263750;font-size:13px}th{color:#9eacc2;font-weight:600;white-space:nowrap}td{color:#e1e9f5}
+    .pill{display:inline-block;padding:4px 9px;border-radius:20px;font-size:11px;font-weight:700;background:#34445c}.available{background:#124532;color:#9af0c8}.watering{background:#174a75;color:#b5dcff}.offline{background:#3a4050;color:#d0d5df}.blocked,.leak{background:#542a2c;color:#ffc0c7}.warning{background:#5a421e;color:#ffe0a0}
+    button{border:1px solid #3b5272;background:#203451;color:#eef5ff;padding:8px 11px;border-radius:8px;cursor:pointer;font:inherit;font-size:12px}button:hover{background:#2b466a}button:disabled{opacity:.5;cursor:not-allowed}
+    input{background:#0b1628;color:#eef5ff;border:1px solid #354965;border-radius:8px;padding:9px;min-width:0}
+    .form{display:flex;gap:8px;flex-wrap:wrap}.form input{flex:1;min-width:180px}.small{font-size:12px}
+    .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px}
+    .list{display:grid;gap:9px}.item{padding:10px;border-radius:8px;background:#0d192b;font-size:12px;display:flex;justify-content:space-between;gap:12px}.item span:last-child{color:#9eacc2;text-align:right}
+    pre{white-space:pre-wrap;overflow:auto;max-height:250px;margin:0;color:#c5d2e5;font-size:12px;line-height:1.55}
+    #notice{min-height:18px;color:#f5c979;font-size:12px}footer{color:#7788a3;text-align:center;font-size:11px;padding:10px}
+    @media(max-width:600px){header{align-items:flex-start}.card,.panel{padding:13px}main{padding-top:15px}}
+  </style>
+</head>
+<body>
+<header>
+  <div><h1>Water Management <span class="muted">/ Central</span></h1><p>Panel de supervisión del servicio de riego</p></div>
+  <div id="connection" class="status">Conectando con API_Central…</div>
+</header>
+<main>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <section class="grid" aria-label="Resumen">
+    <article class="card metric"><small>Estaciones registradas</small><strong id="m-total">—</strong></article>
+    <article class="card metric"><small>Disponibles</small><strong id="m-available">—</strong></article>
+    <article class="card metric"><small>Riegos activos</small><strong id="m-watering">—</strong></article>
+    <article class="card metric"><small>Fuera de servicio</small><strong id="m-oos">—</strong></article>
+    <article class="card metric"><small>Desconectadas</small><strong id="m-offline">—</strong></article>
+    <article class="card metric"><small>Alertas climáticas</small><strong id="m-alerts">—</strong></article>
+  </section>
+
+  <section class="panel">
+    <div class="section-head"><div><h2>Estaciones de riego (WS)</h2><p>Registro, conexión, estado, token y telemetría</p></div>
+      <div class="actions"><label class="small muted">Duración (s) <input id="duration" type="number" min="1" max="3600" value="30" style="width:82px"></label>
+      <button data-action="START" data-ws="ALL">Regar todas</button><button data-action="BLOCK" data-ws="ALL">Bloquear todas</button><button data-action="ACTIVATE" data-ws="ALL">Activar todas</button></div>
+    </div>
+    <div class="table-wrap"><table><thead><tr><th>WS</th><th>Localización</th><th>Registro</th><th>Token / clave</th><th>Estado</th><th>Clima</th><th>Caudal</th><th>Volumen</th><th>Operario</th><th>Acciones</th></tr></thead><tbody id="stations"><tr><td colspan="10">Cargando…</td></tr></tbody></table></div>
+  </section>
+
+  <div class="two">
+    <section class="panel"><div class="section-head"><div><h2>Operarios (FO)</h2><p>Operarios registrados y WS en uso</p></div></div>
+      <div class="form" style="margin-bottom:12px"><input id="operator-id" placeholder="ID del nuevo operario" maxlength="32"><button id="add-operator">Dar de alta</button></div>
+      <div id="operators" class="list"><div class="muted small">Cargando…</div></div>
+    </section>
+    <section class="panel"><div class="section-head"><div><h2>Clima y alertas WM_W</h2><p>Última información recibida por API_Central</p></div></div>
+      <div id="weather" class="list"><div class="muted small">Cargando…</div></div>
+    </section>
+  </div>
+
+  <div class="two">
+    <section class="panel"><div class="section-head"><div><h2>Auditoría</h2><p>Fecha, actor, IP, acción y detalle</p></div></div><div id="events" class="list"><div class="muted small">Cargando…</div></div></section>
+    <section class="panel"><div class="section-head"><div><h2>Mensajes de Central</h2><p>Mensajes operacionales recientes</p></div></div><pre id="messages">Cargando…</pre></section>
+  </div>
+  <footer>WM_Front obtiene los datos exclusivamente mediante peticiones a API_Central · Actualización automática cada 2 segundos</footer>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const STATUS = {
+  DISPONIBLE:["Disponible","available"], REGANDO:["Regando","watering"],
+  FUGA:["Fuga","leak"], FUERA_DE_SERVICIO:["Fuera de servicio","blocked"],
+  DESCONECTADA:["Desconectada","offline"]
+};
+let busy = false;
+function node(tag, cls, value){const e=document.createElement(tag);if(cls)e.className=cls;if(value!==undefined)e.textContent=value;return e;}
+function showNotice(message){$("notice").textContent=message||"";}
+async function request(url, options={}){
+  const response=await fetch(url,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})},cache:"no-store"});
+  const data=await response.json().catch(()=>({error:"Respuesta no válida"}));
+  if(!response.ok)throw new Error(data.error||data.message||"Error en la petición");
+  return data;
+}
+function renderStations(stations){
+  const body=$("stations");body.replaceChildren();
+  if(!stations.length){const tr=node("tr");const td=node("td","","No hay estaciones registradas");td.colSpan=10;tr.append(td);body.append(tr);return;}
+  for(const ws of stations){
+    const tr=node("tr");const add=(v)=>tr.append(node("td","",v??"—"));
+    add(ws.ws_id);add(ws.location);
+    add(ws.registered?"Sí":"No");
+    add(ws.has_key?"Activa":"Sin clave");
+    const td=node("td");const [label,cls]=STATUS[ws.status]||[ws.status,"warning"];td.append(node("span","pill "+cls,label));tr.append(td);
+    const climate=node("td");climate.append(node("span","pill "+(ws.weather_alert?"warning":"available"),ws.weather_alert?"Alerta":"Normal"));tr.append(climate);
+    add(ws.status==="REGANDO"?Number(ws.flow||0).toFixed(1)+" L/min":"—");
+    add(ws.status==="REGANDO"?Number(ws.volume||0).toFixed(1)+" L":"—");
+    add(ws.operator_id||"—");
+    const actions=node("td","actions");
+    for(const [action,labelText] of [["START","Regar"],["BLOCK","Bloquear"],["ACTIVATE","Activar"]]){
+      const b=node("button","",labelText);b.addEventListener("click",()=>command(action,ws.ws_id));actions.append(b);
+    }
+    tr.append(actions);body.append(tr);
+  }
+}
+function renderList(id, entries, empty, formatter){
+  const root=$(id);root.replaceChildren();
+  if(!entries.length){root.append(node("div","muted small",empty));return;}
+  entries.forEach(entry=>root.append(formatter(entry)));
+}
+function render(data){
+  const stations=Array.isArray(data.stations)?data.stations:[];
+  const summary=data.summary||{};
+  $("m-total").textContent=stations.length;
+  $("m-available").textContent=summary.DISPONIBLE||0;
+  $("m-watering").textContent=summary.REGANDO||0;
+  $("m-oos").textContent=(summary.FUERA_DE_SERVICIO||0)+(summary.FUGA||0);
+  $("m-offline").textContent=summary.DESCONECTADA||0;
+  $("m-alerts").textContent=stations.filter(s=>s.weather_alert).length;
+  renderStations(stations);
+  renderList("operators",data.operators||[],"No hay operarios registrados",op=>{
+    const row=node("div","item");row.append(node("strong","",op.operator_id));row.append(node("span","",op.watering_ws?"Regando en "+op.watering_ws:"Sin riego activo"));return row;
+  });
+  const weather=Object.entries(data.weather||{}).map(([ws_id,w])=>({ws_id,...w}));
+  renderList("weather",weather,"WM_W todavía no ha enviado información meteorológica",w=>{
+    const row=node("div","item");const left=node("span","",w.ws_id+" · "+(w.city||"Localización desconocida"));
+    const temp=w.temp===null||w.temp===undefined?"Temperatura n/d":Number(w.temp).toFixed(1)+" °C";
+    row.append(left,node("span","",temp+" · "+(w.alert?"ALERTA":"Favorable")));return row;
+  });
+  renderList("events",(data.events||[]).slice(0,12),"No hay eventos de auditoría",ev=>{
+    const row=node("div","item");row.append(node("span","",ev.accion+" · "+ev.quien));row.append(node("span","",ev.fecha+" · "+ev.ip));row.title=ev.detalle||"";return row;
+  });
+  $("messages").textContent=(data.messages||[]).slice(-60).join("\n")||"Sin mensajes recientes.";
+}
+async function refresh(){
+  if(busy)return;busy=true;
+  try{const data=await request("/api/state");render(data);$("connection").textContent="API_Central conectada";$("connection").className="status good";}
+  catch(error){$("connection").textContent="API_Central no disponible";$("connection").className="status bad";showNotice(error.message);}
+  finally{busy=false;}
+}
+async function command(action,ws_id){
+  try{
+    const duration=Math.max(1,Math.min(3600,Number.parseInt($("duration").value,10)||30));
+    const result=await request("/api/command",{method:"POST",body:JSON.stringify({action,ws_id,duration})});
+    showNotice(result.message||"Orden enviada");await refresh();
+  }catch(error){showNotice("No se pudo ejecutar la orden: "+error.message);}
+}
+document.querySelectorAll("button[data-action]").forEach(b=>b.addEventListener("click",()=>command(b.dataset.action,b.dataset.ws)));
+$("add-operator").addEventListener("click",async()=>{
+  const operator_id=$("operator-id").value.trim();if(!operator_id){showNotice("Introduce un ID de operario");return;}
+  try{const result=await request("/api/operators",{method:"POST",body:JSON.stringify({operator_id})});$("operator-id").value="";showNotice(result.message||"Operario registrado");await refresh();}
+  catch(error){showNotice("No se pudo registrar el operario: "+error.message);}
+});
+$("operator-id").addEventListener("keydown",e=>{if(e.key==="Enter")$("add-operator").click();});
+refresh();setInterval(refresh,2000);
+</script>
+</body>
+</html>
