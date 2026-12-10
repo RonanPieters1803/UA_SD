@@ -7,7 +7,7 @@ require("dotenv").config({
 });
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 8080;
 const API_URL = process.env.API_URL;
 const API_TOKEN = process.env.API_TOKEN;
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN;
