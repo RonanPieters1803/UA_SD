@@ -390,7 +390,7 @@ class RegistryHTTPHandler(BaseHTTPRequestHandler):
 
 def main():
     env = os.environ.get
-    parser = argparse.ArgumentParser(prog=APP_NAME, description="Servicio REST HTTPS de registro de WS")
+    parser = argparse.ArgumentParser(prog=APP_NAME, description="Servicio REST HTTPS/HTTP de registro de WS")
     parser.add_argument("--port", type=int, default=int(env("PORT", 8443)))
     parser.add_argument("--db", default=env("DB_PATH", "/app/data/wm_central.db"))
     parser.add_argument("--cert", default=env("SSL_CERT", "/app/certs/registry.crt"))
@@ -398,17 +398,21 @@ def main():
     parser.add_argument("--ttl", type=int, default=int(env("TOKEN_TTL_SECONDS", DEFAULT_TOKEN_TTL_SECONDS)))
     args = parser.parse_args()
 
-    asegurar_certificado_ssl(args.cert, args.key)
+    disable_tls = env("DISABLE_TLS", "0") == "1"
     db = RegistryDB(args.db, token_ttl=args.ttl)
 
     handler = type("BoundRegistryHandler", (RegistryHTTPHandler,), {"db": db})
     server = ThreadingHTTPServer(("0.0.0.0", args.port), handler)
 
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(certfile=args.cert, keyfile=args.key)
-    server.socket = context.wrap_socket(server.socket, server_side=True)
+    if disable_tls:
+        print(f"[{APP_NAME}] Escuchando HTTP en 0.0.0.0:{args.port} | BD: {args.db} | TTL: {args.ttl}s", flush=True)
+    else:
+        asegurar_certificado_ssl(args.cert, args.key)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certfile=args.cert, keyfile=args.key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        print(f"[{APP_NAME}] Escuchando HTTPS en 0.0.0.0:{args.port} | BD: {args.db} | TTL: {args.ttl}s", flush=True)
 
-    print(f"[{APP_NAME}] Escuchando HTTPS en 0.0.0.0:{args.port} | BD: {args.db} | TTL: {args.ttl}s", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -3,7 +3,7 @@ version: '3.8'
 x-monitor-base: &monitor-base
   build: .
   environment:
-    REGISTRY_URL: "<URL_DE_WM_REGISTRY>"
+    REGISTRY_URL: "https://dazzling-recreation-production-5b818b9f.up.railway.app"
     API_TOKEN: "SDWMFO"
     VERIFY_TLS: "0"
   stdin_open: true
@@ -13,7 +13,7 @@ x-monitor-base: &monitor-base
 x-engine-base: &engine-base
   build: .
   environment:
-    REGISTRY_URL: "<URL_DE_WM_REGISTRY>"
+    REGISTRY_URL: "https://dazzling-recreation-production-5b818b9f.up.railway.app"
     API_TOKEN: "SDWMFO"
   stdin_open: true
   tty: true
