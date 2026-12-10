@@ -5,6 +5,8 @@ import socket
 import ssl
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from collections import deque
 from datetime import datetime
@@ -53,11 +55,12 @@ INTERNAL_OPERATORS = {"CENTRAL", "MANUAL"}
 #### CARACTERES DEL SOCKET
 STX, ETX, ENQ, ACK, NACK, EOT = 0x02, 0x03, 0x05, 0x06, 0x15, 0x04
 
-def verificar_token_en_registry(ws_id: str, auth_token: str) -> tuple[bool, str]:
+
+def verificar_token_en_registry(ws_id: str, auth_token: str) -> tuple[bool, str, str]:
     """Consulta WM_Registry por HTTPS/HTTP si el token no está en la BD local."""
     registry_url = os.environ.get("REGISTRY_URL", "").rstrip("/")
     if not registry_url:
-        return False, "WS no registrada en WM_Registry"
+        return False, "WS no registrada en WM_Registry", ""
 
     url = f"{registry_url}/api/ws/{ws_id}/verify"
     req = urllib.request.Request(
@@ -70,16 +73,17 @@ def verificar_token_en_registry(ws_id: str, auth_token: str) -> tuple[bool, str]
         with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             if resp.status == 200 and data.get("ok"):
-                return True, data.get("location", ws_id)
+                return True, data.get("location", ws_id), data.get("expires_at", "")
     except urllib.error.HTTPError as e:
         try:
             err_data = json.loads(e.read().decode("utf-8"))
-            return False, err_data.get("error", "WS no registrada en WM_Registry")
+            return False, err_data.get("error", "WS no registrada en WM_Registry"), ""
         except Exception:
-            return False, "WS no registrada en WM_Registry"
+            return False, "WS no registrada en WM_Registry", ""
     except Exception:
-        return False, "Error conectando con WM_Registry"
-    return False, "WS no registrada en WM_Registry"
+        return False, "Error conectando con WM_Registry", ""
+    return False, "WS no registrada en WM_Registry", ""
+
 
 def lrc(data: bytes) -> int:
     r = 0
@@ -356,6 +360,27 @@ class Central:
     def authenticate_ws_session(self, ws_id: str, token: str, conn) -> tuple[bool, str]:
         with self.lock:
             ok, resultado = self.db.autenticar_ws(ws_id, token)
+            if not ok:
+                reg_ok, loc_o_err, expires_at = verificar_token_en_registry(ws_id, token)
+                if reg_ok:
+                    now_iso = datetime.now().isoformat(timespec="seconds")
+                    exp_val = expires_at or None
+                    existe = self.db.query("SELECT 1 FROM watering_stations WHERE id = ?", (ws_id,))
+                    if existe:
+                        self.db.execute(
+                            "UPDATE watering_stations SET location = ?, auth_token = ?, token_expires_at = ? WHERE id = ?",
+                            (loc_o_err, token, exp_val, ws_id),
+                        )
+                    else:
+                        self.db.execute(
+                            "INSERT INTO watering_stations (id, location, blocked, registered_at, auth_token, token_expires_at) "
+                            "VALUES (?, ?, 0, ?, ?, ?)",
+                            (ws_id, loc_o_err, now_iso, token, exp_val),
+                        )
+                    ok, resultado = self.db.autenticar_ws(ws_id, token)
+                else:
+                    resultado = loc_o_err
+
             if not ok:
                 self.log(f"{ws_id}: autenticación DENEGADA ({resultado})")
                 self.audit(ws_id, self._ip(conn), "AUTH_DENEGADA", resultado)
