@@ -10,5 +10,5 @@ COPY *.py .
 RUN mkdir -p /app/data
 ENV DB_PATH=/app/data/wm_central.db
 ENV SOCKET_PORT=5000
-EXPOSE 8080 5000
+EXPOSE 5000
 CMD ["python", "WM_Central.py"]

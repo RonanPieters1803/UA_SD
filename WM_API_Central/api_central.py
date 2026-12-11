@@ -1,47 +1,10 @@
 import hmac
 import json
 import os
-import sqlite3
-import ssl
-import threading
-from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
-
-class Auditoria:
-    """Registro estructurado: fecha, quién, desde dónde, acción y detalle."""
-
-    def __init__(self, ruta_bd):
-        self.ruta_bd = ruta_bd
-        self.cerrojo = threading.Lock()
-        self._sql(
-            "CREATE TABLE IF NOT EXISTS auditoria "
-            "(id INTEGER PRIMARY KEY, fecha TEXT, quien TEXT, ip TEXT, accion TEXT, detalle TEXT)"
-        )
-
-    def _sql(self, consulta, parametros=()):
-        with self.cerrojo:
-            conexion = sqlite3.connect(self.ruta_bd, timeout=10)
-            try:
-                with conexion:
-                    return conexion.execute(consulta, parametros).fetchall()
-            finally:
-                conexion.close()
-
-    def registrar(self, quien, ip, accion, detalle=""):
-        fecha = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        self._sql(
-            "INSERT INTO auditoria (fecha, quien, ip, accion, detalle) VALUES (?,?,?,?,?)",
-            (fecha, quien, ip, accion, detalle),
-        )
-
-    def ultimos(self, limite=50):
-        filas = self._sql(
-            "SELECT fecha, quien, ip, accion, detalle FROM auditoria ORDER BY id DESC LIMIT ?",
-            (limite,),
-        )
-        return [dict(zip(("fecha", "quien", "ip", "accion", "detalle"), f)) for f in filas]
+from central_client import CentralClient, CentralDown
 
 
 class ApiHandler(BaseHTTPRequestHandler):
@@ -60,6 +23,17 @@ class ApiHandler(BaseHTTPRequestHandler):
             return self.headers.get("X-Real-IP", self.client_address[0])
         return self.client_address[0]
 
+    # ---------- comunicación con Central (TCP) ----------
+    def llamar(self, op, **datos):
+        return self.server.central.call(op, ip=self.ip(), **datos)
+
+    def auditar(self, quien, accion, detalle=""):
+        try:
+            self.llamar("AUDIT", who=quien, action=accion, detail=detalle)
+        except CentralDown:
+            pass  # la auditoría no debe tumbar la petición
+
+    # ---------- utilidades HTTP ----------
     def autorizado(self, variable, quien, obligatorio=True):
         token = os.environ.get(variable, "")
         if not token and not obligatorio:
@@ -70,7 +44,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             validos.append(os.environ.get("ADMIN_TOKEN", ""))
         if any(t and hmac.compare_digest(recibido, t.encode()) for t in validos):
             return True
-        self.server.auditoria.registrar(quien, self.ip(), "ACCESO_DENEGADO", f"{self.command} {self.path}")
+        self.auditar(quien, "ACCESO_DENEGADO", f"{self.command} {self.path}")
         self.responder(401, {"error": "Token no válido"})
         return False
 
@@ -89,11 +63,13 @@ class ApiHandler(BaseHTTPRequestHandler):
     def atender(self, funcion):
         try:
             funcion(self.ruta())
+        except CentralDown:
+            self.responder(503, {"error": "WM_Central no disponible"})
         except (ValueError, KeyError) as error:
             self.responder(400, {"error": f"Petición incorrecta: {error}"})
         except Exception as error:
-            self.server.auditoria.registrar("API", self.ip(), "ERROR", repr(error))
-            self.responder(500, {"error": "Error interno de WM_Central"})
+            self.auditar("API", "ERROR", repr(error))
+            self.responder(500, {"error": "Error interno de WM_API_Central"})
 
     def do_GET(self):
         self.atender(self.get)
@@ -110,39 +86,29 @@ class ApiHandler(BaseHTTPRequestHandler):
     # ---------- consultas (Front y WM_W) ----------
     def get(self, ruta):
         if not ruta:
-            return self.responder(200, {
-                "service": "WM_Central",
-                "status": "ok"
-            })
+            return self.responder(200, {"service": "WM_API_Central", "status": "ok"})
         if not self.autorizado("API_TOKEN", "lector", obligatorio=False):
             return
-        central, servidor = self.server.central, self.server
-        with servidor.cerrojo:
-            clima = dict(servidor.clima)
 
         if ruta == ["api", "state"]:
-            self.responder(
-                200,
-                {
-                    **central.estado(),
-                    "operators": central.operadores(),
-                    "weather": clima,
-                    "events": servidor.auditoria.ultimos(),
-                },
-            )
-        elif ruta == ["api", "stations"]:
-            self.responder(200, central.estado()["stations"])
-        elif len(ruta) == 3 and ruta[:2] == ["api", "stations"]:
-            ws = next((s for s in central.estado()["stations"] if str(s["ws_id"]) == ruta[2]), None)
-            self.responder(200 if ws else 404, ws or {"error": "WS no encontrada"})
-        elif ruta == ["api", "operators"]:
-            self.responder(200, central.operadores())
-        elif ruta == ["api", "irrigations"]:
-            self.responder(200, [s for s in central.estado()["stations"] if s["status"] == "REGANDO"])
-        elif ruta == ["api", "weather"]:
-            self.responder(200, clima)
+            self.responder(200, self.llamar("STATE"))
         elif ruta == ["api", "events"]:
-            self.responder(200, servidor.auditoria.ultimos())
+            self.responder(200, self.llamar("EVENTS"))
+        elif ruta[:1] == ["api"] and ruta[1:2] in (["stations"], ["operators"], ["irrigations"], ["weather"]):
+            estado = self.llamar("STATE")
+            if ruta == ["api", "stations"]:
+                self.responder(200, estado["stations"])
+            elif len(ruta) == 3 and ruta[1] == "stations":
+                ws = next((s for s in estado["stations"] if str(s["ws_id"]) == ruta[2]), None)
+                self.responder(200 if ws else 404, ws or {"error": "WS no encontrada"})
+            elif ruta == ["api", "operators"]:
+                self.responder(200, estado["operators"])
+            elif ruta == ["api", "irrigations"]:
+                self.responder(200, [s for s in estado["stations"] if s["status"] == "REGANDO"])
+            elif ruta == ["api", "weather"]:
+                self.responder(200, estado["weather"])
+            else:
+                self.responder(404, {"error": "Ruta no encontrada"})
         else:
             self.responder(404, {"error": "Ruta no encontrada"})
 
@@ -170,23 +136,24 @@ class ApiHandler(BaseHTTPRequestHandler):
         if len(ruta) == 4 and ruta[:2] == ["api", "ws"] and ruta[3] == "revoke":
             if not self.autorizado("ADMIN_TOKEN", "admin"):
                 return
-            self.ejecutar("admin", "REVOCAR_CLAVE", ruta[2], self.server.central.revocar_clave(ruta[2]))
+            self.revocar(ruta[2])
             return
 
         if ruta not in (["api", "command"], ["api", "operators"]):
             return self.responder(404, {"error": "Ruta no encontrada"})
         if not self.autorizado("ADMIN_TOKEN", "admin"):
             return
-        datos, central = self.leer_json(), self.server.central
+        datos = self.leer_json()
         if ruta[1] == "operators":
-            ok, mensaje = central.add_operator(datos.get("operator_id", ""))
+            res = self.llamar("ADD_OPERATOR", operator_id=datos.get("operator_id", ""))
         else:
-            ok, mensaje = central.admin_command(
-                datos.get("action"), str(datos.get("ws_id", "")), datos.get("duration")
+            res = self.llamar(
+                "COMMAND",
+                action=datos.get("action"),
+                ws_id=str(datos.get("ws_id", "")),
+                duration=datos.get("duration"),
             )
-        if ok:
-            self.server.auditoria.registrar("admin", self.ip(), "ORDEN_PANEL", json.dumps(datos))
-        self.responder(200 if ok else 400, {"ok": ok, "message": mensaje})
+        self.responder(200 if res.get("ok") else 400, {"ok": res.get("ok", False), "message": res.get("message", res.get("error", ""))})
 
     # ---------- modificaciones ----------
     def put(self, ruta):
@@ -204,7 +171,9 @@ class ApiHandler(BaseHTTPRequestHandler):
             accion = self.leer_json()["action"]
             if accion not in ("block", "activate"):
                 raise ValueError("action debe ser block o activate")
-            self.ejecutar("admin", accion.upper(), ruta[2], self.server.central.cambiar_estado(ruta[2], accion))
+            res = self.llamar("COMMAND", action=accion.upper(), ws_id=ruta[2])
+            self.responder(200 if res.get("ok") else 404,
+                           {"ok": True} if res.get("ok") else {"error": "WS no encontrada"})
         else:
             self.responder(404, {"error": "Ruta no encontrada"})
 
@@ -212,8 +181,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         if len(ruta) == 3 and ruta[:2] == ["api", "alerts"]:
             if not self.autorizado("WEATHER_TOKEN", "WM_W"):
                 return
-            with self.server.cerrojo:
-                anterior = dict(self.server.clima.get(ruta[2], {}))
+            anterior = self.llamar("STATE").get("weather", {}).get(ruta[2], {})
             self.guardar_clima(
                 ruta[2],
                 anterior.get("city", ""),
@@ -226,55 +194,38 @@ class ApiHandler(BaseHTTPRequestHandler):
         elif len(ruta) == 4 and ruta[:2] == ["api", "stations"] and ruta[3] == "key":
             if not self.autorizado("ADMIN_TOKEN", "admin"):
                 return
-            self.ejecutar("admin", "REVOCAR_CLAVE", ruta[2], self.server.central.revocar_clave(ruta[2]))
+            self.revocar(ruta[2])
         else:
             self.responder(404, {"error": "Ruta no encontrada"})
 
     def guardar_clima(self, ws_id, ciudad, temperatura, alerta, motivo="", clima=""):
-        servidor = self.server
-        with servidor.cerrojo:
-            antes = servidor.clima.get(ws_id, {}).get("alert", False)
-            if not servidor.central.alerta_climatica(ws_id, alerta, motivo):
-                return self.responder(404, {"error": "WS no encontrada"})
-            servidor.clima[ws_id] = {
-                "city": ciudad,
-                "temp": temperatura,
-                "alert": alerta,
-                "reason": motivo,
-                "weather": clima,
-            }
-        if antes != alerta:
-            accion = "ALERTA_CLIMA" if alerta else "FIN_ALERTA_CLIMA"
-            servidor.auditoria.registrar(
-                "WM_W", self.ip(), accion, f"WS={ws_id} ciudad={ciudad} temp={temperatura} {motivo}"
-            )
-        self.responder(200, {"ok": True})
-
-    def ejecutar(self, quien, accion, ws_id, correcto):
-        if not correcto:
+        res = self.llamar("WEATHER", ws_id=ws_id, city=ciudad, temp_c=temperatura,
+                          alert=alerta, reason=motivo, weather=clima)
+        if res.get("code") == 404:
             return self.responder(404, {"error": "WS no encontrada"})
-        self.server.auditoria.registrar(quien, self.ip(), accion, f"WS={ws_id}")
+        self.responder(200 if res.get("ok") else 400, {"ok": bool(res.get("ok"))})
+
+    def revocar(self, ws_id):
+        res = self.llamar("REVOKE_KEY", ws_id=ws_id)
+        if not res.get("ok"):
+            return self.responder(404, {"error": "WS no encontrada"})
         self.responder(200, {"ok": True})
 
+    def log_message(self, fmt, *args):
+        print(f"[API_Central] {self.address_string()} {fmt % args}", flush=True)
 
-def iniciar_api(central, ruta_bd="wm.db", puerto=8080, cert_dir=None):
+
+def iniciar_api(puerto=8080):
     servidor = ThreadingHTTPServer(("0.0.0.0", puerto), ApiHandler)
-    servidor.central = central
-    servidor.auditoria = Auditoria(ruta_bd)
-    servidor.clima = {}
-    servidor.cerrojo = threading.Lock()
-
-    cert_dir = cert_dir or os.environ.get("CERT_DIR", "certs")
-    cert, clave = os.path.join(cert_dir, "cert.pem"), os.path.join(cert_dir, "key.pem")
-    protocolo = "http"
-    if os.path.exists(cert) and os.path.exists(clave):
-        contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        contexto.load_cert_chain(cert, clave)
-        servidor.socket = contexto.wrap_socket(
-            servidor.socket, server_side=True, do_handshake_on_connect=False
-        )
-        protocolo = "https"
-
-    threading.Thread(target=servidor.serve_forever, daemon=True).start()
-    print(f"API_Central en {protocolo}://0.0.0.0:{puerto}")
+    servidor.central = CentralClient(
+        os.environ["CENTRAL_HOST"],
+        int(os.environ["CENTRAL_PORT"]),
+        os.environ["INTERNAL_TOKEN"],
+        tls=os.environ.get("CENTRAL_TLS") == "1",
+    )
+    print(f"API_Central en http://0.0.0.0:{puerto} -> Central {os.environ['CENTRAL_HOST']}:{os.environ['CENTRAL_PORT']}", flush=True)
     return servidor
+
+
+if __name__ == "__main__":
+    iniciar_api(int(os.environ.get("PORT", 8080))).serve_forever()
