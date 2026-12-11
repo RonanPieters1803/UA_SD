@@ -63,8 +63,9 @@ class ApiHandler(BaseHTTPRequestHandler):
     def atender(self, funcion):
         try:
             funcion(self.ruta())
-        except CentralDown:
-            self.responder(503, {"error": "WM_Central no disponible"})
+        except CentralDown as error:
+            print(f"[API_Central] Central no disponible: {error}", flush=True)
+            self.responder(503, {"error": f"WM_Central no disponible ({error})"})
         except (ValueError, KeyError) as error:
             self.responder(400, {"error": f"Petición incorrecta: {error}"})
         except Exception as error:
