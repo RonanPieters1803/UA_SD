@@ -1,3 +1,7 @@
+import sqlite3
+import threading
+from datetime import datetime, timezone
+
 class Auditoria:
     """Registro estructurado: fecha, quién, desde dónde, acción y detalle."""
 
