@@ -7,5 +7,5 @@ __pycache__
 /data
 /venv
 .env
-/WM_Front/node_modules
-/WM_Front/package-lock.json
+WM_Front/node_modules
+WM_Front/package-lock.json
