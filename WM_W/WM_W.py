@@ -9,7 +9,8 @@ import requests
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 APP_NAME = "WM_W"
-POLL_INTERVAL = 4  # Consulta cada 4 segundos según especificación
+POLL_INTERVAL = 30  # Consulta cada 4 segundos según especificación
+CITY_CACHE_TTL = 60  # Evita HTTP 429 respetando el límite gratuito de OpenWeather (60 req/min)
 OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
 RAIN_CONDITIONS = {"Rain", "Drizzle", "Thunderstorm", "Snow"}
 
@@ -199,10 +200,17 @@ class WeatherControlOffice:
             return False
 
     # --- CONSULTA A OPENWEATHER ---
+    # --- CONSULTA A OPENWEATHER ---
     def consultar_openweather(self, city: str) -> tuple[bool, float, str, str] | None:
         if not self.openweather_key:
             print(f"[{APP_NAME}] Falta OPENWEATHER_API_KEY. Configúrala en el menú (opción 4).", flush=True)
             return None
+
+        ahora = time.monotonic()
+        with self.lock:
+            cached = self.last_weather_cache.get(city)
+            if cached and (ahora - cached.get("fetched_at", 0.0)) < CITY_CACHE_TTL:
+                return cached["alert"], cached["temp_c"], cached["weather"], cached["reason"]
 
         try:
             resp = requests.get(
@@ -215,6 +223,12 @@ class WeatherControlOffice:
                 return None
             if resp.status_code == 404:
                 print(f"[{APP_NAME}] Ciudad '{city}' no encontrada en OpenWeather (404).", flush=True)
+                return None
+            if resp.status_code == 429:
+                print(f"[{APP_NAME}] Límite de OpenWeather (429) para '{city}'. Esperando enfriamiento...", flush=True)
+                if cached:
+                    cached["fetched_at"] = ahora
+                    return cached["alert"], cached["temp_c"], cached["weather"], cached["reason"]
                 return None
             if resp.status_code != 200:
                 print(f"[{APP_NAME}] OpenWeather devolvió HTTP {resp.status_code} para '{city}'.", flush=True)
@@ -249,6 +263,7 @@ class WeatherControlOffice:
                     "alert": hay_alerta,
                     "reason": motivo_str,
                     "updated_at": time.strftime("%H:%M:%S"),
+                    "fetched_at": ahora,
                 }
 
             return hay_alerta, temp_c, weather_main, motivo_str
@@ -256,7 +271,7 @@ class WeatherControlOffice:
         except (requests.RequestException, KeyError, ValueError):
             print(f"[{APP_NAME}] Imposible acceder al clima. Conexión con OpenWeather no disponible ({city}).", flush=True)
             return None
-
+        
     # --- BUCLE PRINCIPAL CADA 4 SEGUNDOS ---
     def loop_meteorologico(self) -> None:
         while self.running.is_set():

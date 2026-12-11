@@ -4,4 +4,5 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 RUN pip install --no-cache-dir requests
 COPY WM_W.py .
+COPY ciudades_ws.json .
 CMD ["python", "WM_W.py"]

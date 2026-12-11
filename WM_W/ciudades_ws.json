@@ -1,10 +1,25 @@
 {
   "ws_cities": {
-    "WS-01": "Alicante",
-    "WS-02": "Madrid"
+    "WS_1": "Alicante",
+    "WS_2": "Madrid",
+    "WS_3": "Valencia",
+    "WS_4": "Barcelona",
+    "WS_5": "Sevilla",
+    "WS_6": "Bilbao",
+    "WS_7": "Malaga",
+    "WS_8": "Alicante",
+    "WS_9": "Murcia",
+    "WS_10": "Zaragoza",
+    "WS_11": "Granada",
+    "WS_12": "Vigo",
+    "WS_13": "Santander",
+    "WS_14": "Palma",
+    "WS_15": "Cordoba",
+    "WS_16": "Valladolid",
+    "WS_17": "Pamplona",
+    "WS_18": "Gijon",
+    "WS_19": "Toledo",
+    "WS_20": "Alicante"
   },
-  "location_cities": {
-    "Alicante": "Alicante",
-    "Madrid": "Madrid"
-  }
+  "location_cities": {}
 }

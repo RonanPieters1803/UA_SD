@@ -31,6 +31,7 @@ else:
 
 # CENTRAL_SSL: "auto" (intenta TLS y cae a TCP si Central no usa TLS), "1" (fuerza TLS), "0" (TCP plano)
 CENTRAL_SSL_MODE = os.environ.get("CENTRAL_SSL", "auto").strip().lower()
+AUTO_REGISTER = os.environ.get("AUTO_REGISTER", "1").strip() == "1"
 
 DATA_DIR = os.environ.get("DATA_DIR", ".")
 os.makedirs(DATA_DIR, exist_ok=True)
@@ -79,7 +80,7 @@ def conectar_socket_central(host: str, port: int, timeout: float = 5.0) -> socke
 
 
 # --- PERSISTENCIA LOCAL DE CREDENCIALES DEL REGISTRY ---
-def cargar_credenciales_locales():
+def cargar_credenciales_locales() -> bool:
     global auth_token, token_expires_at
     if os.path.exists(FICHERO_CREDENCIALES):
         try:
@@ -92,8 +93,10 @@ def cargar_credenciales_locales():
                     intentar_auth_central.set()
                     exp_info = f" (expira: {token_expires_at})" if token_expires_at else ""
                     print(f"[INFO] Credenciales cargadas desde {FICHERO_CREDENCIALES}{exp_info}.")
+                    return True
         except Exception as e:
             print(f"[WARN] No se pudieron leer las credenciales locales: {e}")
+    return False
 
 
 def guardar_credenciales_locales(token: str, expires_at: str | None = None):
@@ -125,7 +128,7 @@ def borrar_credenciales_locales():
 
 
 # --- COMUNICACIÓN HTTPS CON WM_REGISTRY ---
-def registrar_en_registry():
+def registrar_en_registry() -> bool:
     print(f"[REGISTRY] Solicitando alta de {ID} ({localizacion}) en {url_registry}...")
     try:
         resp = requests.post(
@@ -140,12 +143,14 @@ def registrar_en_registry():
             guardar_credenciales_locales(data["auth_token"], exp)
             print(f"[REGISTRY] Alta completada (expira: {exp}). Guardado en {FICHERO_CREDENCIALES}.")
             intentar_auth_central.set()
+            return True
         else:
             print(f"[REGISTRY] Alta denegada ({resp.status_code}): {data.get('error', data)}")
     except requests.RequestException:
         print("[ERROR] WM_Registry no responde.")
     except Exception as e:
         print(f"[ERROR] WM_Registry no responde ({e}).")
+    return False
 
 
 def renovar_token_en_registry():
@@ -236,6 +241,9 @@ def menu_monitor():
         try:
             opcion = input("Monitor> ").strip()
         except EOFError:
+            # Si se arranca en segundo plano sin stdin interactivo, mantener el proceso vivo
+            while not cerrar_monitor.wait(5):
+                pass
             return
 
         if opcion == "1":
@@ -368,6 +376,7 @@ def declarar_engine_recuperado(conexion_central):
 
 def escuchar_central():
     global resultado_autenticacion, conexion_central_activa, symmetric_key
+    reintento_auto_registro_hecho = False
 
     while not cerrar_monitor.is_set():
         if not intentar_auth_central.wait(timeout=1):
@@ -395,6 +404,7 @@ def escuchar_central():
                 respuesta = enviar_mensaje_central(central_socket, auth_msg)
 
                 if respuesta and respuesta.startswith("OK#"):
+                    reintento_auto_registro_hecho = False
                     nueva_clave = respuesta.split("#", 1)[1].strip()
                     with credenciales_lock:
                         symmetric_key = nueva_clave
@@ -423,6 +433,12 @@ def escuchar_central():
                     autenticacion_recibida.set()
                     intentar_auth_central.clear()
                     print(f"[CENTRAL] Autenticación DENEGADA: {respuesta}.")
+                    if AUTO_REGISTER and not reintento_auto_registro_hecho:
+                        reintento_auto_registro_hecho = True
+                        print("[AUTO] Token local inválido o caducado. Reintentando alta automática...")
+                        borrar_credenciales_locales()
+                        if registrar_en_registry():
+                            continue
                     if respuesta and "caducado" in respuesta.lower():
                         print("[SUGERENCIA] Usa la opción 3 del menú para renovar el token o la 1 para re-registrar.")
 
@@ -518,9 +534,20 @@ def servir_engine():
         sys.exit(1)
 
 
-cargar_credenciales_locales()
+def arranque_automatico():
+    if not cargar_credenciales_locales() and AUTO_REGISTER:
+        # Pequeño retardo escalonado por ID para no saturar WM_Registry al arrancar 20 contenedores a la vez
+        try:
+            num = int("".join(c for c in ID if c.isdigit()) or 0)
+        except ValueError:
+            num = 0
+        time.sleep((num % 20) * 0.25)
+        registrar_en_registry()
+
+
 threading.Thread(target=servir_engine, daemon=True).start()
 threading.Thread(target=escuchar_central, daemon=True).start()
+threading.Thread(target=arranque_automatico, daemon=True).start()
 menu_monitor()
 if cerrar_monitor.is_set():
     sys.exit(1)

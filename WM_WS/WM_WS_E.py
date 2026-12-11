@@ -193,8 +193,15 @@ def simular_averia() -> None:
     log_engine(f"[AVERÍA {ID}] Avería simulada activada. Electroválvula cerrada.")
 
 
+def imprimir_ayuda_engine() -> None:
+    log_engine(
+        f"--- MENÚ ENGINE ({ID}) ---\n"
+        "Comandos: estado | averia | recuperar | on | off | stop | start [seg] | clave_falsa | clave <b64> | ayuda"
+    )
+
+
 def menu_operario() -> None:
-    log_engine("Comandos: estado | averia | recuperar | on | off | stop | start [seg] | clave_falsa | clave <b64>")
+    imprimir_ayuda_engine()
     while True:
         try:
             with console_lock:
@@ -204,11 +211,14 @@ def menu_operario() -> None:
         except EOFError:
             return
         if not opcion:
+            imprimir_ayuda_engine()
             continue
         partes = opcion.split(maxsplit=1)
         comando = partes[0].lower()
 
-        if comando == "estado":
+        if comando in ("ayuda", "help", "menu"):
+            imprimir_ayuda_engine()
+        elif comando == "estado":
             regando = "SÍ" if (irrigacion_thread and irrigacion_thread.is_alive()) else "NO"
             hab = "HABILITADO (ON)" if sistema_habilitado else "BLOQUEADO (OFF)"
             av = "AVERIADO" if averia_engine.is_set() else "OK"
@@ -237,8 +247,7 @@ def menu_operario() -> None:
                     continue
             procesar_instruccion_kafka(msg)
         else:
-            log_engine("[WARN] Comando no reconocido.")
-
+            log_engine("[WARN] Comando no reconocido. Pulsa Enter o escribe 'ayuda' para ver las opciones.")
 
 def procesar_trama_init(trama: str) -> bool:
     global ID

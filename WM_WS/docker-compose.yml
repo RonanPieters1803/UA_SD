@@ -2,10 +2,13 @@ version: '3.8'
 
 x-monitor-base: &monitor-base
   build: .
+  volumes:
+    - ./credenciales:/data
   environment:
     REGISTRY_URL: "https://dazzling-recreation-production-5b818b9f.up.railway.app"
     API_TOKEN: "SDWMFO"
     VERIFY_TLS: "0"
+    DATA_DIR: "/data"
   stdin_open: true
   tty: true
   restart: unless-stopped
