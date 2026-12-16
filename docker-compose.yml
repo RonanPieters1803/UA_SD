@@ -3,12 +3,11 @@ services:
     build: ./WM_Central
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
-      PORT: "8080"
       SOCKET_PORT: "5000"
       DB_PATH: /app/data/wm_central.db
       OPERATORS: "op1,op2,op3"
+      INTERNAL_TOKEN: "INTERNAL_TOKEN"
     ports:
-      - "8080:8080"
       - "5000:5000"
     volumes:
       - ./data:/app/data
@@ -40,3 +39,18 @@ services:
       timeout: 5s
       retries: 15
     restart: unless-stopped
+
+  api_central:
+    build: ./WM_API_Central
+    environment:
+      CENTRAL_HOST: central
+      CENTRAL_PORT: "5000"
+      INTERNAL_TOKEN: "INTERNAL_TOKEN"
+      API_TOKEN: "API_TOKEN"
+      ADMIN_TOKEN: "ADMIN_TOKEN"
+      WEATHER_TOKEN: "WEATHER_TOKEN"
+      PORT: "8080"
+    ports:
+      - "8080:8080"
+    depends_on:
+      - central

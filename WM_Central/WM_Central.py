@@ -8,15 +8,16 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import hmac
 from collections import deque
 from datetime import datetime
 from cryptography.fernet import Fernet, InvalidToken
 
-from api_central import iniciar_api
 from station import *
 from monitorConnection import *
 from kafkaBus import *
 from database import DataBase
+from auditoria import Auditoria
 
 APP_NAME = "WM_Central"
 
@@ -114,8 +115,9 @@ class Central:
         self.messages = deque(maxlen=200)
         self.weather_alerts = set()
         self.keys = {}            # Caché en memoria sincronizada con SQLite: ws_id -> clave Fernet
-        self.auditoria = None
+        self.auditoria = Auditoria(db.path)
         self._load_stations()
+        self.weather = {}
 
     #### FUNCIONES ÚTILES
     def log(self, text):
@@ -433,6 +435,11 @@ class Central:
             ok, info = self.authenticate_ws_session(parts[1].strip(), parts[2].strip(), conn)
             return (f"OK#{info}" if ok else f"KO#{info}"), ok
 
+        if op == "API":
+            if len(parts) < 3:
+                return "KO", False
+            return self.handle_api(parts[1], parts[2]), False   # False = cierra tras responder
+            
         if conn.ws_id is None:
             return "KO#no autenticado", False
 
@@ -451,6 +458,7 @@ class Central:
         if op == "LEAK_END":
             self.on_leak_end(conn.ws_id)
             return "OK", True
+        
         return f"KO#operación desconocida {op}", True
 
     def on_leak(self, ws_id):
@@ -818,15 +826,55 @@ class Central:
             if b != NACK:
                 return
 
-
-def start_panel(central, port, db_path, token=None):
-    if token:
-        os.environ.setdefault("API_TOKEN", token)
-        os.environ.setdefault("ADMIN_TOKEN", token)
-    api = iniciar_api(central, db_path, port)
-    central.auditoria = api.auditoria
-    return api
-
+    def handle_api(self, token, body):
+        esperado = os.environ.get("INTERNAL_TOKEN", "")
+        if not esperado or not hmac.compare_digest(token.encode(), esperado.encode()):
+            self.audit("API", "-", "ACCESO_DENEGADO", "token interno inválido")
+            return json.dumps({"ok": False, "error": "token interno inválido"})
+        try:
+            r = json.loads(body)
+            op, ip = r["op"], r.get("ip", "-")
+            if op == "STATE":
+                with self.lock:
+                    weather = dict(self.weather)
+                res = {**self.panel_state(), "operators": self.operadores(),
+                   "weather": weather, "events": self.auditoria.ultimos()}
+            elif op == "EVENTS":
+                res = self.auditoria.ultimos()
+            elif op == "COMMAND":
+                ok, msg = self.admin_command(r.get("action"), str(r.get("ws_id", "")), r.get("duration"))
+                if ok: self.audit("admin", ip, "ORDEN_PANEL", f"{r.get('action')} {r.get('ws_id')}")
+                res = {"ok": ok, "message": msg}
+            elif op == "ADD_OPERATOR":
+                ok, msg = self.add_operator(r.get("operator_id", ""))
+                if ok: self.audit("admin", ip, "ALTA_OPERARIO", str(r.get("operator_id")))
+                res = {"ok": ok, "message": msg}
+            elif op == "REVOKE_KEY":
+                ok = self.revocar_clave(str(r.get("ws_id", "")))
+                if ok: self.audit("admin", ip, "REVOCAR_CLAVE", f"WS={r.get('ws_id')}")
+                res = {"ok": ok}
+            elif op == "WEATHER":
+                ws_id, alert = str(r["ws_id"]), bool(r["alert"])
+                with self.lock:
+                    antes = self.weather.get(ws_id, {}).get("alert", False)
+                if not self.alerta_climatica(ws_id, alert, r.get("reason", "")):
+                    res = {"ok": False, "error": "WS no encontrada", "code": 404}
+                else:
+                    with self.lock:
+                        self.weather[ws_id] = {"city": r.get("city", ""), "temp": r.get("temp_c"),
+                            "alert": alert, "reason": r.get("reason", ""), "weather": r.get("weather", "")}
+                    if antes != alert:
+                        self.audit("WM_W", ip, "ALERTA_CLIMA" if alert else "FIN_ALERTA_CLIMA",
+                               f"WS={ws_id} ciudad={r.get('city')} temp={r.get('temp_c')} {r.get('reason','')}")
+                    res = {"ok": True}
+            elif op == "AUDIT":
+                self.audit(r.get("who", "API"), ip, r.get("action", ""), r.get("detail", ""))
+                res = {"ok": True}
+            else:
+                res = {"ok": False, "error": "operación desconocida"}
+        except Exception as e:
+            res = {"ok": False, "error": f"petición incorrecta: {e}"}
+        return json.dumps(res, ensure_ascii=True)   # ascii: ningún byte de control en la trama
 
 def main():
     env = os.environ.get
@@ -834,9 +882,7 @@ def main():
     p.add_argument("socket_port", nargs="?", type=int, default=int(env("SOCKET_PORT", 5000)))
     p.add_argument("broker", nargs="?", default=env("KAFKA_BOOTSTRAP"))
     p.add_argument("--db", default=env("DB_PATH", "/app/data/wm_central.db"))
-    p.add_argument("--web-port", type=int, default=int(env("PORT", 8080)))
     p.add_argument("--operators", default=env("OPERATORS", ""))
-    p.add_argument("--panel-token", default=env("PANEL_TOKEN"))
     args = p.parse_args()
     if not args.broker:
         p.error("falta el broker de Kafka (IP:puerto o variable KAFKA_BOOTSTRAP)")
@@ -867,9 +913,7 @@ def main():
     threading.Thread(target=status_loop, daemon=True).start()
 
     sock_port = central.start_socket_server(args.socket_port)
-    api = start_panel(central, args.web_port, args.db, args.panel_token)
-    web_port = api.server_address[1]
-    central.log(f"Sockets en :{sock_port} | Panel web en :{web_port} | Kafka en {args.broker}")
+    central.log(f"Sockets en :{sock_port} | Kafka en {args.broker}")
 
     try:
         while True:
