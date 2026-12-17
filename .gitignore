@@ -9,4 +9,3 @@ __pycache__
 .env
 WM_Front/node_modules
 WM_Front/package-lock.json
-WM_WS/credenciales

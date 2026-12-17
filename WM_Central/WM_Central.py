@@ -10,7 +10,7 @@ import urllib.request
 import uuid
 import hmac
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from cryptography.fernet import Fernet, InvalidToken
 
 from station import *
@@ -42,8 +42,6 @@ MAX_DURATION = 3600
 AUTH_TIMEOUT = 10
 IDLE_TIMEOUT = 30
 STATUS_PERIOD = 2
-COMMAND_DELAY = float(os.environ.get("COMMAND_DELAY", 4))
-REGISTRY_PERIOD = 4
 
 REASON_TEXT = {
     "TIME": "límite de tiempo alcanzado",
@@ -51,7 +49,6 @@ REASON_TEXT = {
     "FUGA": "fuga detectada",
     "BLOQUEO": "WS puesta fuera de servicio por CENTRAL",
     "DESCONEXION": "WS desconectada",
-    "REVOCACION": "claves revocadas por CENTRAL",
 }
 
 INTERNAL_OPERATORS = {"CENTRAL", "MANUAL"}
@@ -59,8 +56,6 @@ INTERNAL_OPERATORS = {"CENTRAL", "MANUAL"}
 #### CARACTERES DEL SOCKET
 STX, ETX, ENQ, ACK, NACK, EOT = 0x02, 0x03, 0x05, 0x06, 0x15, 0x04
 
-def registry_ssl_context():
-    return ssl.create_default_context()
 
 def verificar_token_en_registry(ws_id: str, auth_token: str) -> tuple[bool, str, str]:
     """Consulta WM_Registry por HTTPS/HTTP si el token no está en la BD local."""
@@ -69,47 +64,26 @@ def verificar_token_en_registry(ws_id: str, auth_token: str) -> tuple[bool, str,
         return False, "WS no registrada en WM_Registry", ""
 
     url = f"{registry_url}/api/ws/{ws_id}/verify"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {auth_token}"}, method="GET")
-    ctx = registry_ssl_context()
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Bearer {auth_token}"},
+        method="GET",
+    )
+    ctx = ssl._create_unverified_context()
     try:
         with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            if data.get("ok"):
+            if resp.status == 200 and data.get("ok"):
                 return True, data.get("location", ws_id), data.get("expires_at", "")
     except urllib.error.HTTPError as e:
-        if e.code >= 500:
-            return None, "WM_Registry no responde", ""
         try:
-            return False, json.loads(e.read().decode("utf-8")).get("error", "WS no registrada en WM_Registry"), ""
+            err_data = json.loads(e.read().decode("utf-8"))
+            return False, err_data.get("error", "WS no registrada en WM_Registry"), ""
         except Exception:
             return False, "WS no registrada en WM_Registry", ""
     except Exception:
-        return None, "WM_Registry no responde", ""
+        return False, "Error conectando con WM_Registry", ""
     return False, "WS no registrada en WM_Registry", ""
-
-
-def ensure_certificate(cert_path, key_path):
-    """Genera un certificado autofirmado para el canal Central <-> WS si no existe."""
-    if os.path.exists(cert_path) and os.path.exists(key_path):
-        return
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
-    from cryptography.x509.oid import NameOID
-
-    os.makedirs(os.path.dirname(cert_path) or ".", exist_ok=True)
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "wm-central")])
-    now = datetime.now(timezone.utc)
-    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
-            .public_key(key.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(now).not_valid_after(now + timedelta(days=365))
-            .sign(key, hashes.SHA256()))
-    with open(key_path, "wb") as f:
-        f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                  serialization.NoEncryption()))
-    with open(cert_path, "wb") as f:
-        f.write(cert.public_bytes(serialization.Encoding.PEM))
 
 
 def lrc(data: bytes) -> int:
@@ -142,18 +116,8 @@ class Central:
         self.weather_alerts = set()
         self.keys = {}            # Caché en memoria sincronizada con SQLite: ws_id -> clave Fernet
         self.auditoria = Auditoria(db.path)
-        self.weather = {}
-        self.comm_errors = set()     # WS con mensajes no comprensibles
-        self.revoked = set()         # WS con la clave revocada (fuera de servicio)
-        self.weather_error = ""      # incidencia notificada por WM_W
-        self.registry = None         # {ws_id: datos} según WM_Registry; None = sin datos
-        self.registry_down = False
-        self.last_states = {}        # para auditar cambios de estado
-        self.auth_time = {}
-        self.operator_ips = {}       # IP que declare cada FO en sus peticiones
-        self.db.execute("CREATE TABLE IF NOT EXISTS weather_state (ws_id TEXT PRIMARY KEY, data TEXT)")
         self._load_stations()
-        self._load_weather()
+        self.weather = {}
 
     #### FUNCIONES ÚTILES
     def log(self, text):
@@ -174,14 +138,6 @@ class Central:
             if row["symmetric_key"]:
                 self.keys[row["id"]] = row["symmetric_key"]
         self.log(f"Central iniciada: {len(self.stations)} WS en BD")
-
-    def _load_weather(self):
-        """Recupera clima y alertas tras un reinicio (WM_W solo notifica los cambios)."""
-        for row in self.db.query("SELECT ws_id, data FROM weather_state"):
-            data = json.loads(row["data"])
-            self.weather[row["ws_id"]] = data
-            if data.get("alert"):
-                self.weather_alerts.add(row["ws_id"])
 
     def _sync_station_from_db(self, ws_id: str) -> Station | None:
         """Sincroniza una WS dada de alta en WM_Registry si aún no estaba cargada en memoria."""
@@ -299,14 +255,9 @@ class Central:
             st = self.stations.get(ws_id) or self._sync_station_from_db(ws_id)
             if st is None:
                 return False
-            self._abort_pending(st, "claves de la WS revocadas")
-            self._close_session(st, "REVOCACION")
-            self.send_command(ws_id, "BLOCK")     # cifrado con la clave antigua, antes de borrarla
             self.keys.pop(ws_id, None)
             self.db.revocar_clave_ws(ws_id)
-            self.revoked.add(ws_id)
-            self.comm_errors.discard(ws_id)
-            self.publish_status()
+            self.block(ws_id)
             self.log(f"{ws_id}: clave simétrica REVOCADA (WS fuera de servicio)")
             return True
 
@@ -329,7 +280,6 @@ class Central:
         self._publish(TOPIC_FO_EVENTS, payload)
 
     def deny(self, operator_id, request_id, ws_id, message):
-        self.audit(operator_id, self.operator_ips.get(operator_id, "-"), "RIEGO_DENEGADO", f"WS={ws_id}: {message}")
         self.fo_event(operator_id, request_id, ws_id, "DENIED", f"Riego DENEGADO: {message}", final=True)
 
     def send_command(self, ws_id, command, **extra):
@@ -360,130 +310,28 @@ class Central:
             for ws_id in db_ids - set(self.stations.keys()):
                 self._sync_station_from_db(ws_id)
 
-            rows = {r["id"]: r for r in self.db.query(
-                "SELECT id, auth_token, token_expires_at FROM watering_stations")}
             out = []
             for st in sorted(self.stations.values(), key=lambda s: s.ws_id):
                 s = st.session
                 tiene_clave = st.ws_id in self.keys
-                row = rows.get(st.ws_id)
-                registrada = bool(row and row["auth_token"])
-                expira = row["token_expires_at"] if row else None
-                if self.registry is not None:
-                    reg = self.registry.get(st.ws_id)
-                    registrada = bool(reg and reg.get("registered"))
-                    expira = reg.get("token_expires_at") if reg else None
+                estado_actual = st.status
+                if (st.ws_id in self.weather_alerts or not tiene_clave) and estado_actual == AVAILABLE:
+                    estado_actual = OUT_OF_SERVICE
                 out.append({
                     "ws_id": st.ws_id,
                     "location": st.location,
-                    "status": self._estado_visible(st),
-                    "registered": registrada,
-                    "connected": st.connected,
-                    "active": st.connected and tiene_clave and not st.blocked,
-                    "token": self._estado_token(registrada, expira),
-                    "token_expires_at": expira,
+                    "status": estado_actual,
+                    "registered": st.ws_id in db_ids,
                     "has_key": tiene_clave,
-                    "revoked": st.ws_id in self.revoked,
-                    "comm_error": st.ws_id in self.comm_errors,
-                    "blocked": st.blocked,
                     "weather_alert": st.ws_id in self.weather_alerts,
                     "flow": round(st.flow, 1) if s else 0.0,
                     "volume": round(st.volume, 1) if s else 0.0,
                     "operator_id": s["operator_id"] if s else None,
                     "elapsed": int(time.time() - s["started"]) if s else 0,
                 })
-            # WS dadas de alta en WM_Registry que aún no se han autenticado
-            for ws_id, reg in sorted((self.registry or {}).items()):
-                if ws_id not in self.stations and reg.get("registered"):
-                    out.append({
-                        "ws_id": ws_id, "location": reg.get("location", ""), "status": OFFLINE,
-                        "registered": True, "connected": False, "active": False,
-                        "token": self._estado_token(True, reg.get("token_expires_at")),
-                        "token_expires_at": reg.get("token_expires_at"), "has_key": False,
-                        "revoked": False, "comm_error": False, "blocked": False,
-                        "weather_alert": False, "flow": 0.0, "volume": 0.0,
-                        "operator_id": None, "elapsed": 0,
-                    })
             return out
 
-    def _estado_visible(self, st):
-        if st.ws_id in self.revoked:
-            return OUT_OF_SERVICE
-        status = st.status
-        if status == AVAILABLE and (st.ws_id in self.weather_alerts or st.ws_id in self.comm_errors
-                                    or st.ws_id not in self.keys):
-            return OUT_OF_SERVICE
-        return status
-
-    @staticmethod
-    def _estado_token(registrada, expira):
-        if not registrada:
-            return "SIN_TOKEN"
-        try:
-            exp = datetime.fromisoformat(expira)
-            return "CADUCADO" if exp <= datetime.now(exp.tzinfo) else "VIGENTE"
-        except (TypeError, ValueError):
-            return "VIGENTE"
-
-    def incidencias(self, stations):
-        out = []
-        for s in stations:
-            ws = s["ws_id"]
-            if s["comm_error"]:
-                out.append(f"Imposible conectar con WS {ws}. Mensajes no comprensibles.")
-            elif s["revoked"]:
-                out.append(f"WS {ws} no disponible. WS fuera de servicio (claves revocadas).")
-            elif s["status"] == LEAK:
-                out.append(f"WS {ws} no disponible. Fuga detectada.")
-            elif s["status"] == OFFLINE:
-                out.append(f"Imposible conectar con WS {ws}. Estación desconectada.")
-            elif s["status"] == OUT_OF_SERVICE:
-                motivo = " (alerta climática)" if s["weather_alert"] else ""
-                out.append(f"WS {ws} no disponible. WS fuera de servicio{motivo}.")
-        if self.weather_error:
-            out.append(self.weather_error)
-        if self.registry_down:
-            out.append("WM_Registry no responde.")
-        return out
-
-    def refresh_registry(self):
-        url = os.environ.get("REGISTRY_URL", "").rstrip("/")
-        if not url:
-            return
-        try:
-            ctx = registry_ssl_context()
-            with urllib.request.urlopen(f"{url}/api/ws", timeout=3, context=ctx) as resp:
-                data = {s["ws_id"]: s for s in json.load(resp)["stations"]}
-            down = False
-        except Exception:
-            data, down = None, True
-        with self.lock:
-            if down != self.registry_down:
-                self.log("WM_Registry no responde." if down else "Conexión con WM_Registry restablecida.")
-                self.audit("CENTRAL", "-", "ERROR" if down else "RESTAURACION", "WM_Registry")
-            self.registry, self.registry_down = data, down
-
-    def set_weather_error(self, message, ip):
-        with self.lock:
-            if message == self.weather_error:
-                return
-            self.weather_error = message
-            self.log(message or "Conexión con OpenWeather restablecida.")
-        self.audit("WM_W", ip, "ERROR_CLIMA" if message else "CLIMA_RESTABLECIDO", message)
-
-    def audit_states(self):
-        with self.lock:
-            for s in self.snapshot():
-                ws, new = s["ws_id"], s["status"]
-                old = self.last_states.get(ws)
-                if old != new:
-                    self.last_states[ws] = new
-                    if old is not None:
-                        st = self.stations.get(ws)
-                        self.audit(ws, self._ip(st.conn) if st else "-", "CAMBIO_ESTADO", f"{old} -> {new}")
-
     def publish_status(self):
-        self.audit_states()
         self._publish(TOPIC_WS_STATUS, {"ts": time.time(), "stations": self.snapshot()}, key="ALL")
 
     def panel_state(self):
@@ -493,8 +341,7 @@ class Central:
             summary[s["status"]] = summary.get(s["status"], 0) + 1
         with self.lock:
             messages = list(self.messages)[-80:]
-        return {"stations": stations, "summary": summary, "messages": messages,
-                "errors": self.incidencias(stations)}
+        return {"stations": stations, "summary": summary, "messages": messages}
 
     def unavailable_reason(self, st):
         if not st.connected:
@@ -513,22 +360,28 @@ class Central:
 
     ### Registrar/autenticar WS
     def authenticate_ws_session(self, ws_id: str, token: str, conn) -> tuple[bool, str]:
-        # Fuera del cerrojo: consultar al Registry no debe parar la Central
-        reg_ok, info, expires_at = verificar_token_en_registry(ws_id, token)
         with self.lock:
-            if reg_ok:
-                self.db.execute(
-                    "INSERT OR IGNORE INTO watering_stations (id, location, blocked, registered_at) VALUES (?, ?, 0, ?)",
-                    (ws_id, info, datetime.now().isoformat(timespec="seconds")),
-                )
-                self.db.execute(
-                    "UPDATE watering_stations SET location = ?, auth_token = ?, token_expires_at = ? WHERE id = ?",
-                    (info, token, expires_at or None, ws_id),
-                )
-            if reg_ok is False and os.environ.get("REGISTRY_URL"):
-                ok, resultado = False, info      # baja, token erróneo o caducado
-            else:
-                ok, resultado = self.db.autenticar_ws(ws_id, token)
+            ok, resultado = self.db.autenticar_ws(ws_id, token)
+            if not ok:
+                reg_ok, loc_o_err, expires_at = verificar_token_en_registry(ws_id, token)
+                if reg_ok:
+                    now_iso = datetime.now().isoformat(timespec="seconds")
+                    exp_val = expires_at or None
+                    existe = self.db.query("SELECT 1 FROM watering_stations WHERE id = ?", (ws_id,))
+                    if existe:
+                        self.db.execute(
+                            "UPDATE watering_stations SET location = ?, auth_token = ?, token_expires_at = ? WHERE id = ?",
+                            (loc_o_err, token, exp_val, ws_id),
+                        )
+                    else:
+                        self.db.execute(
+                            "INSERT INTO watering_stations (id, location, blocked, registered_at, auth_token, token_expires_at) "
+                            "VALUES (?, ?, 0, ?, ?, ?)",
+                            (ws_id, loc_o_err, now_iso, token, exp_val),
+                        )
+                    ok, resultado = self.db.autenticar_ws(ws_id, token)
+                else:
+                    resultado = loc_o_err
 
             if not ok:
                 self.log(f"{ws_id}: autenticación DENEGADA ({resultado})")
@@ -551,47 +404,11 @@ class Central:
                 old.close()
 
             self.log(f"{ws_id}: autenticada y clave simétrica generada ('{st.location}')")
-            self.revoked.discard(ws_id)
-            self._comm_ok(ws_id)
-            self.auth_time[ws_id] = time.time()
-            # El Engine recibe la clave nueva a través del Monitor: esperar antes de ordenarle nada
-            t = threading.Timer(COMMAND_DELAY, self._sync_engine, args=(ws_id, conn))
-            t.daemon = True
-            t.start()
+            if st.blocked or (ws_id in self.weather_alerts and not st.session):
+                self.send_command(ws_id, "BLOCK")
             self.audit(ws_id, self._ip(conn), "AUTENTICACION", st.location)
             self.publish_status()
             return True, resultado
-
-    def _sync_engine(self, ws_id, conn):
-        with self.lock:
-            st = self.stations.get(ws_id)
-            if st is None or st.conn is not conn or st.session:
-                return
-            blocked = st.blocked or ws_id in self.weather_alerts
-            self.send_command(ws_id, "BLOCK" if blocked else "ACTIVATE")
-
-    #### Incidencias de comunicación cifrada
-    def _comm_error(self, ws_id):
-        with self.lock:
-            st = self.stations.get(ws_id)
-            if st is None or ws_id in self.comm_errors:
-                return
-            if time.time() - self.auth_time.get(ws_id, 0) < COMMAND_DELAY:
-                return      # el Engine aún puede estar cambiando de clave
-            self.comm_errors.add(ws_id)
-            text = f"Imposible conectar con WS {ws_id}. Mensajes no comprensibles."
-            self.log(text)
-            self.audit(ws_id, self._ip(st.conn), "ERROR_CIFRADO", text)
-            self._abort_pending(st, "mensajes con la WS no comprensibles")
-            self.publish_status()
-
-    def _comm_ok(self, ws_id):
-        with self.lock:
-            if ws_id in self.comm_errors:
-                self.comm_errors.discard(ws_id)
-                self.log(f"Comunicación con WS {ws_id} restablecida.")
-                st = self.stations.get(ws_id)
-                self.audit(ws_id, self._ip(st.conn) if st else "-", "COMUNICACION_RESTABLECIDA")
 
     def ws_disconnected(self, ws_id, conn):
         with self.lock:
@@ -647,10 +464,9 @@ class Central:
     def on_leak(self, ws_id):
         with self.lock:
             st = self.stations.get(ws_id)
-            if st is None or st.leak:
+            if st is None:
                 return
             st.leak = True
-            self.log(f"{ws_id}: FUGA detectada")
             self.audit(ws_id, self._ip(st.conn), "FUGA")
             self._abort_pending(st, "fuga detectada en la WS")
             if st.session:
@@ -661,7 +477,7 @@ class Central:
     def on_leak_end(self, ws_id):
         with self.lock:
             st = self.stations.get(ws_id)
-            if st is None or not st.leak:
+            if st is None:
                 return
             st.leak = False
             self.audit(ws_id, self._ip(st.conn), "FIN_FUGA")
@@ -770,7 +586,7 @@ class Central:
 
         # Aviso en claro enviado por WM_WS_E cuando detecta clave corrupta/incorrecta
         if str(msg.get("event", "")).upper() == "KEY_ERROR":
-            self._comm_error(ws_id)
+            self.log(f"[ALERTA SEGURIDAD] {msg.get('message', f'Error de clave simétrica en {ws_id}')}")
             return None
 
         payload_cifrado = msg.get("payload")
@@ -782,13 +598,9 @@ class Central:
         try:
             cipher = Fernet(clave_b64.encode("utf-8"))
             datos_planos = cipher.decrypt(payload_cifrado.encode("utf-8"))
-            evento = json.loads(datos_planos.decode("utf-8"))
-            if evento.get("ws_id") != ws_id:
-                return None
-            self._comm_ok(ws_id)
-            return evento
-        except (InvalidToken, ValueError, UnicodeDecodeError, AttributeError):
-            self._comm_error(ws_id)
+            return json.loads(datos_planos.decode("utf-8"))
+        except (InvalidToken, ValueError, UnicodeDecodeError):
+            self.log(f"[ERROR] Mensajes con {ws_id} no comprensibles (fallo de descifrado simétrico).")
             return None
 
     def on_ws_event(self, raw_msg):
@@ -842,8 +654,7 @@ class Central:
             self._open_session(st, str(uuid.uuid4()), "MANUAL", msg.get("duration"))
             self.log(f"{st.ws_id}: riego MANUAL iniciado en la propia estación")
         else:
-            self.log(f"{st.ws_id}: STARTED no autorizado, se ordena parar")
-            self.send_command(st.ws_id, "STOP", reason="NO_AUTORIZADO")
+            self.log(f"{st.ws_id}: STARTED ignorado (sin petición pendiente)")
             return
         self.publish_status()
 
@@ -874,7 +685,6 @@ class Central:
         with self.lock:
             st = self.stations[ws_id]
             st.blocked = True
-            self.audit(ws_id, self._ip(st.conn), "BLOQUEO", "Orden de CENTRAL")
             self.db.execute("UPDATE watering_stations SET blocked = 1 WHERE id = ?", (ws_id,))
             self._abort_pending(st, "la WS ha sido puesta fuera de servicio")
             self._close_session(st, "BLOQUEO")
@@ -886,7 +696,6 @@ class Central:
         with self.lock:
             st = self.stations[ws_id]
             st.blocked = False
-            self.audit(ws_id, self._ip(st.conn), "ACTIVACION", "Orden de CENTRAL")
             self.db.execute("UPDATE watering_stations SET blocked = 0 WHERE id = ?", (ws_id,))
             if ws_id not in self.weather_alerts:
                 self.send_command(ws_id, "ACTIVATE")
@@ -930,8 +739,6 @@ class Central:
         operator_id = str(msg.get("operator_id", ""))
         request_id = str(msg.get("request_id") or uuid.uuid4())
         ws_id = msg.get("ws_id")
-        self.operator_ips[operator_id] = str(msg.get("ip") or "-")[:45]
-        self.audit(operator_id or "?", self.operator_ips[operator_id], "SOLICITUD_RIEGO", f"WS={ws_id}")
         if str(msg.get("action", "")).upper() != "START" or not operator_id or not ws_id:
             self.fo_event(
                 operator_id or "?",
@@ -954,8 +761,7 @@ class Central:
         ssl_ctx = None
         cert_dir = os.environ.get("CERT_DIR", "certs")
         cert, key = os.path.join(cert_dir, "cert.pem"), os.path.join(cert_dir, "key.pem")
-        if os.environ.get("SOCKET_SSL", "0") == "1":
-            ensure_certificate(cert, key)
+        if os.environ.get("SOCKET_SSL", "0") == "1" and os.path.exists(cert) and os.path.exists(key):
             ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ssl_ctx.load_cert_chain(cert, key)
 
@@ -966,18 +772,18 @@ class Central:
         while True:
             try:
                 sock, addr = srv.accept()
+                if ssl_ctx is not None:
+                    try:
+                        sock = ssl_ctx.wrap_socket(sock, server_side=True)
+                    except ssl.SSLError:
+                        sock.close()
+                        continue
             except OSError:
                 break
-            threading.Thread(target=self._serve_monitor, args=(sock, addr, ssl_ctx), daemon=True).start()
+            threading.Thread(target=self._serve_monitor, args=(sock, addr), daemon=True).start()
 
-    def _serve_monitor(self, sock, addr, ssl_ctx=None):
+    def _serve_monitor(self, sock, addr):
         sock.settimeout(IDLE_TIMEOUT)
-        if ssl_ctx is not None:
-            try:
-                sock = ssl_ctx.wrap_socket(sock, server_side=True)
-            except (OSError, ssl.SSLError):
-                sock.close()
-                return
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
         mc = MonitorConnection(sock)
         try:
@@ -1057,19 +863,10 @@ class Central:
                     with self.lock:
                         self.weather[ws_id] = {"city": r.get("city", ""), "temp": r.get("temp_c"),
                             "alert": alert, "reason": r.get("reason", ""), "weather": r.get("weather", "")}
-                        self.db.execute("INSERT OR REPLACE INTO weather_state VALUES (?, ?)",
-                                        (ws_id, json.dumps(self.weather[ws_id])))
-                    self.set_weather_error("", ip)
                     if antes != alert:
                         self.audit("WM_W", ip, "ALERTA_CLIMA" if alert else "FIN_ALERTA_CLIMA",
                                f"WS={ws_id} ciudad={r.get('city')} temp={r.get('temp_c')} {r.get('reason','')}")
                     res = {"ok": True}
-            elif op == "WEATHER_ERROR":
-                detalle = str(r.get("message", ""))[:200]
-                self.set_weather_error(
-                    "Imposible acceder al clima. Conexión con OpenWeather no disponible."
-                    + (f" ({detalle})" if detalle else "") if r.get("active") else "", ip)
-                res = {"ok": True}
             elif op == "AUDIT":
                 self.audit(r.get("who", "API"), ip, r.get("action", ""), r.get("detail", ""))
                 res = {"ok": True}
@@ -1115,13 +912,6 @@ def main():
             time.sleep(STATUS_PERIOD)
 
     threading.Thread(target=status_loop, daemon=True).start()
-
-    def registry_loop():
-        while True:
-            central.refresh_registry()
-            time.sleep(REGISTRY_PERIOD)
-
-    threading.Thread(target=registry_loop, daemon=True).start()
 
     sock_port = central.start_socket_server(args.socket_port)
     central.log(f"Sockets en :{sock_port} | Kafka en {args.broker}")

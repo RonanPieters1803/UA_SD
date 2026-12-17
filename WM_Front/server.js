@@ -8,7 +8,7 @@ require("dotenv").config({
 
 const app = express();
 const PORT = process.env.PORT || 8080;
-const API_URL = (process.env.API_URL || "http://localhost:8080").replace(/\/+$/, "");
+const API_URL = process.env.API_URL;
 const API_TOKEN = process.env.API_TOKEN;
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN;
 const CERT_DIR = process.env.CERT_DIR || path.join(__dirname, "..", "certs");
@@ -16,7 +16,7 @@ const REQUEST_TIMEOUT_MS = Number(process.env.API_TIMEOUT_MS || 5000);
 
 app.disable("x-powered-by");
 app.use(express.json({ limit: "16kb" }));
-app.use(express.static(path.join(__dirname, "public"), { etag: true, maxAge: 0 }));
+app.use(express.static(path.join(__dirname, "public"), { etag: true, maxAge: "1h" }));
 
 async function centralRequest(endpoint, { method = "GET", body, token = API_TOKEN } = {}) {
   const headers = { Accept: "application/json", "X-Token": token };
@@ -44,10 +44,9 @@ async function centralRequest(endpoint, { method = "GET", body, token = API_TOKE
 
 function handleProxyError(res, error) {
   console.error(`Error consultando API_Central: ${error.message}`);
-  // Sin status: API_Central no contesta. Con status: su mensaje explica qué falla (p. ej. 503 = WM_Central caída)
-  const status = error.status || 502;
+  const status = error.status === 401 || error.status === 403 ? error.status : 502;
   res.status(status).json({
-    error: error.status ? error.message : "API_Central no está disponible. El resto del sistema puede continuar.",
+    error: status === 502 ? "API_Central no está disponible. El resto del sistema puede continuar." : error.message,
   });
 }
 
@@ -74,17 +73,6 @@ app.post("/api/command", async (req, res) => {
       body: { action: String(action).toUpperCase(), ws_id: ws_id.trim(), duration },
     });
     res.json(data);
-  } catch (error) {
-    handleProxyError(res, error);
-  }
-});
-
-app.post("/api/revoke", async (req, res) => {
-  const ws_id = String((req.body || {}).ws_id || "").trim();
-  if (!ws_id) return res.status(400).json({ ok: false, message: "ws_id es obligatorio" });
-  try {
-    await centralRequest(`/api/stations/${encodeURIComponent(ws_id)}/key`, { method: "DELETE", token: ADMIN_TOKEN });
-    res.json({ ok: true, message: `Claves de ${ws_id} revocadas` });
   } catch (error) {
     handleProxyError(res, error);
   }

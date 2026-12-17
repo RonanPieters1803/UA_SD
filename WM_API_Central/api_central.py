@@ -36,26 +36,15 @@ class ApiHandler(BaseHTTPRequestHandler):
     # ---------- utilidades HTTP ----------
     def autorizado(self, variable, quien, obligatorio=True):
         token = os.environ.get(variable, "")
-
-        # No permitir acceso si el token no está configurado
-        if not token:
-            self.responder(500, {
-                "error": f"El token {variable} no está configurado"
-            })
-            return False
-
-        recibido = self.headers.get("X-Token", "").encode()
-
-        # Comprobar exclusivamente el token correspondiente
-        if hmac.compare_digest(recibido, token.encode()):
+        if not token and not obligatorio:
             return True
-
-        self.auditar(
-            quien,
-            "ACCESO_DENEGADO",
-            f"{self.command} {self.path}"
-        )
-
+        recibido = self.headers.get("X-Token", "").encode()
+        validos = [token]
+        if variable == "API_TOKEN":
+            validos.append(os.environ.get("ADMIN_TOKEN", ""))
+        if any(t and hmac.compare_digest(recibido, t.encode()) for t in validos):
+            return True
+        self.auditar(quien, "ACCESO_DENEGADO", f"{self.command} {self.path}")
         self.responder(401, {"error": "Token no válido"})
         return False
 
@@ -143,16 +132,6 @@ class ApiHandler(BaseHTTPRequestHandler):
                 str(d.get("weather", ""))[:50],
             )
             return
-
-        # WM_W: POST /api/weather/error  {"active": true|false, "message": "..."}
-        if ruta == ["api", "weather", "error"]:
-            if not self.autorizado("WEATHER_TOKEN", "WM_W"):
-                return
-            d = self.leer_json()
-            if not isinstance(d["active"], bool):
-                raise ValueError("active debe ser true o false")
-            self.llamar("WEATHER_ERROR", active=d["active"], message=str(d.get("message", "")))
-            return self.responder(200, {"ok": True})
 
         # Alias POST /api/ws/<ws_id>/revoke
         if len(ruta) == 4 and ruta[:2] == ["api", "ws"] and ruta[3] == "revoke":
