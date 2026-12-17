@@ -59,6 +59,8 @@ INTERNAL_OPERATORS = {"CENTRAL", "MANUAL"}
 #### CARACTERES DEL SOCKET
 STX, ETX, ENQ, ACK, NACK, EOT = 0x02, 0x03, 0x05, 0x06, 0x15, 0x04
 
+def registry_ssl_context():
+    return ssl.create_default_context()
 
 def verificar_token_en_registry(ws_id: str, auth_token: str) -> tuple[bool, str, str]:
     """Consulta WM_Registry por HTTPS/HTTP si el token no está en la BD local."""
@@ -68,7 +70,7 @@ def verificar_token_en_registry(ws_id: str, auth_token: str) -> tuple[bool, str,
 
     url = f"{registry_url}/api/ws/{ws_id}/verify"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {auth_token}"}, method="GET")
-    ctx = ssl._create_unverified_context()
+    ctx = registry_ssl_context()
     try:
         with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -449,7 +451,7 @@ class Central:
         if not url:
             return
         try:
-            ctx = ssl._create_unverified_context()
+            ctx = registry_ssl_context()
             with urllib.request.urlopen(f"{url}/api/ws", timeout=3, context=ctx) as resp:
                 data = {s["ws_id"]: s for s in json.load(resp)["stations"]}
             down = False
