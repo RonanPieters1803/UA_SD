@@ -16,13 +16,13 @@
     .card,.panel{background:#121f33;border:1px solid #263750;border-radius:13px;padding:17px;min-width:0}
     .metric small{display:block;color:#9eacc2;font-size:12px;text-transform:uppercase;letter-spacing:.06em}.metric strong{display:block;font-size:30px;margin-top:8px;font-variant-numeric:tabular-nums}
     h2{font-size:16px;margin:0}.section-head{margin-bottom:14px}.section-head p{margin:4px 0 0;font-size:12px;color:#93a3ba}
-    .table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:780px}th,td{text-align:left;padding:11px 10px;border-bottom:1px solid #263750;font-size:13px}th{color:#9eacc2;font-weight:600;white-space:nowrap}td{color:#e1e9f5}
+    .table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:1100px}th,td{text-align:left;padding:11px 10px;border-bottom:1px solid #263750;font-size:13px}th{color:#9eacc2;font-weight:600;white-space:nowrap}td{color:#e1e9f5}
     .pill{display:inline-block;padding:4px 9px;border-radius:20px;font-size:11px;font-weight:700;background:#34445c}.available{background:#124532;color:#9af0c8}.watering{background:#174a75;color:#b5dcff}.offline{background:#3a4050;color:#d0d5df}.blocked,.leak{background:#542a2c;color:#ffc0c7}.warning{background:#5a421e;color:#ffe0a0}
     button{border:1px solid #3b5272;background:#203451;color:#eef5ff;padding:8px 11px;border-radius:8px;cursor:pointer;font:inherit;font-size:12px}button:hover{background:#2b466a}button:disabled{opacity:.5;cursor:not-allowed}
     input{background:#0b1628;color:#eef5ff;border:1px solid #354965;border-radius:8px;padding:9px;min-width:0}
     .form{display:flex;gap:8px;flex-wrap:wrap}.form input{flex:1;min-width:180px}.small{font-size:12px}
     .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px}
-    .list{display:grid;gap:9px}.item{padding:10px;border-radius:8px;background:#0d192b;font-size:12px;display:flex;justify-content:space-between;gap:12px}.item span:last-child{color:#9eacc2;text-align:right}
+    .stale{opacity:.45}.item.error{background:#3d1d24;color:#ffc0c7}.list{display:grid;gap:9px}.item{padding:10px;border-radius:8px;background:#0d192b;font-size:12px;display:flex;justify-content:space-between;gap:12px}.item span:last-child{color:#9eacc2;text-align:right}
     pre{white-space:pre-wrap;overflow:auto;max-height:250px;margin:0;color:#c5d2e5;font-size:12px;line-height:1.55}
     #notice{min-height:18px;color:#f5c979;font-size:12px}footer{color:#7788a3;text-align:center;font-size:11px;padding:10px}
     @media(max-width:600px){header{align-items:flex-start}.card,.panel{padding:13px}main{padding-top:15px}}
@@ -35,6 +35,7 @@
 </header>
 <main>
   <div id="notice" role="status" aria-live="polite"></div>
+  <section class="panel"><div class="section-head"><div><h2>Errores e incidencias activas</h2></div></div><div id="errors" class="list"><div class="muted small">Cargando…</div></div></section>
   <section class="grid" aria-label="Resumen">
     <article class="card metric"><small>Estaciones registradas</small><strong id="m-total">—</strong></article>
     <article class="card metric"><small>Disponibles</small><strong id="m-available">—</strong></article>
@@ -49,7 +50,7 @@
       <div class="actions"><label class="small muted">Duración (s) <input id="duration" type="number" min="1" max="3600" value="30" style="width:82px"></label>
       <button data-action="START" data-ws="ALL">Regar todas</button><button data-action="BLOCK" data-ws="ALL">Bloquear todas</button><button data-action="ACTIVATE" data-ws="ALL">Activar todas</button></div>
     </div>
-    <div class="table-wrap"><table><thead><tr><th>WS</th><th>Localización</th><th>Registro</th><th>Token / clave</th><th>Estado</th><th>Clima</th><th>Caudal</th><th>Volumen</th><th>Operario</th><th>Acciones</th></tr></thead><tbody id="stations"><tr><td colspan="10">Cargando…</td></tr></tbody></table></div>
+    <div class="table-wrap"><table><thead><tr><th>WS</th><th>Localización</th><th>Registro</th><th>Activación</th><th>Token</th><th>Clave</th><th>Estado</th><th>Clima</th><th>Caudal</th><th>Volumen</th><th>Operario</th><th>Acciones</th></tr></thead><tbody id="stations"><tr><td colspan="12">Cargando…</td></tr></tbody></table></div>
   </section>
 
   <div class="two">
@@ -63,7 +64,7 @@
   </div>
 
   <div class="two">
-    <section class="panel"><div class="section-head"><div><h2>Auditoría</h2><p>Fecha, actor, IP, acción y detalle</p></div></div><div id="events" class="list"><div class="muted small">Cargando…</div></div></section>
+    <section class="panel"><div class="section-head"><div><h2>Auditoría</h2><p>Fecha, actor, IP, acción y detalle</p></div></div><div id="events" class="list" style="max-height:320px;overflow:auto"><div class="muted small">Cargando…</div></div></section>
     <section class="panel"><div class="section-head"><div><h2>Mensajes de Central</h2><p>Mensajes operacionales recientes</p></div></div><pre id="messages">Cargando…</pre></section>
   </div>
   <footer>WM_Front obtiene los datos exclusivamente mediante peticiones a API_Central · Actualización automática cada 2 segundos</footer>
@@ -76,7 +77,7 @@ const STATUS = {
   FUGA:["Fuga","leak"], FUERA_DE_SERVICIO:["Fuera de servicio","blocked"],
   DESCONECTADA:["Desconectada","offline"]
 };
-let busy = false;
+let busy = false, down = false;
 function node(tag, cls, value){const e=document.createElement(tag);if(cls)e.className=cls;if(value!==undefined)e.textContent=value;return e;}
 function showNotice(message){$("notice").textContent=message||"";}
 async function request(url, options={}){
@@ -87,12 +88,15 @@ async function request(url, options={}){
 }
 function renderStations(stations){
   const body=$("stations");body.replaceChildren();
-  if(!stations.length){const tr=node("tr");const td=node("td","","No hay estaciones registradas");td.colSpan=10;tr.append(td);body.append(tr);return;}
+  if(!stations.length){const tr=node("tr");const td=node("td","","No hay estaciones registradas");td.colSpan=12;tr.append(td);body.append(tr);return;}
   for(const ws of stations){
     const tr=node("tr");const add=(v)=>tr.append(node("td","",v??"—"));
     add(ws.ws_id);add(ws.location);
     add(ws.registered?"Sí":"No");
-    add(ws.has_key?"Activa":"Sin clave");
+    add(ws.active?"Activada":"No activada");
+    const token={VIGENTE:"Vigente",CADUCADO:"Caducado",SIN_TOKEN:"Sin token"}[ws.token]||"—";
+    add(ws.token_expires_at&&ws.token!=="SIN_TOKEN"?token+" (hasta "+new Date(ws.token_expires_at).toLocaleTimeString("es-ES")+")":token);
+    add(ws.comm_error?"No coincide":ws.has_key?"Activa":ws.revoked?"Revocada":"Sin clave");
     const td=node("td");const [label,cls]=STATUS[ws.status]||[ws.status,"warning"];td.append(node("span","pill "+cls,label));tr.append(td);
     const climate=node("td");climate.append(node("span","pill "+(ws.weather_alert?"warning":"available"),ws.weather_alert?"Alerta":"Normal"));tr.append(climate);
     add(ws.status==="REGANDO"?Number(ws.flow||0).toFixed(1)+" L/min":"—");
@@ -102,6 +106,8 @@ function renderStations(stations){
     for(const [action,labelText] of [["START","Regar"],["BLOCK","Bloquear"],["ACTIVATE","Activar"]]){
       const b=node("button","",labelText);b.addEventListener("click",()=>command(action,ws.ws_id));actions.append(b);
     }
+    const rev=node("button","","Revocar claves");rev.disabled=!ws.has_key;
+    rev.addEventListener("click",()=>revoke(ws.ws_id));actions.append(rev);
     tr.append(actions);body.append(tr);
   }
 }
@@ -120,6 +126,7 @@ function render(data){
   $("m-offline").textContent=summary.DESCONECTADA||0;
   $("m-alerts").textContent=stations.filter(s=>s.weather_alert).length;
   renderStations(stations);
+  renderList("errors",data.errors||[],"Sin incidencias",text=>node("div","item error",text));
   renderList("operators",data.operators||[],"No hay operarios registrados",op=>{
     const row=node("div","item");row.append(node("strong","",op.operator_id));row.append(node("span","",op.watering_ws?"Regando en "+op.watering_ws:"Sin riego activo"));return row;
   });
@@ -127,18 +134,29 @@ function render(data){
   renderList("weather",weather,"WM_W todavía no ha enviado información meteorológica",w=>{
     const row=node("div","item");const left=node("span","",w.ws_id+" · "+(w.city||"Localización desconocida"));
     const temp=w.temp===null||w.temp===undefined?"Temperatura n/d":Number(w.temp).toFixed(1)+" °C";
-    row.append(left,node("span","",temp+" · "+(w.alert?"ALERTA":"Favorable")));return row;
+    row.append(left,node("span","",temp+" · "+(w.alert?"ALERTA":"Favorable")+(w.reason?" · "+w.reason:"")));return row;
   });
-  renderList("events",(data.events||[]).slice(0,12),"No hay eventos de auditoría",ev=>{
-    const row=node("div","item");row.append(node("span","",ev.accion+" · "+ev.quien));row.append(node("span","",ev.fecha+" · "+ev.ip));row.title=ev.detalle||"";return row;
+  renderList("events",(data.events||[]).slice(0,50),"No hay eventos de auditoría",ev=>{
+    const row=node("div","item");row.append(node("span","",ev.accion+" · "+ev.quien));row.append(node("span","",ev.fecha+" · "+ev.ip));if(ev.detalle)row.firstChild.textContent+=" — "+ev.detalle;return row;
   });
   $("messages").textContent=(data.messages||[]).slice(-60).join("\n")||"Sin mensajes recientes.";
+  $("messages").scrollTop=$("messages").scrollHeight;
 }
 async function refresh(){
   if(busy)return;busy=true;
-  try{const data=await request("/api/state");render(data);$("connection").textContent="API_Central conectada";$("connection").className="status good";}
-  catch(error){$("connection").textContent="API_Central no disponible";$("connection").className="status bad";showNotice(error.message);}
+  try{const data=await request("/api/state");render(data);$("connection").textContent="API_Central conectada";$("connection").className="status good";
+    if(down){down=false;showNotice("Conexión restablecida.");}
+    }
+  catch(error){down=true;$("connection").textContent="Sin datos del sistema";$("connection").className="status bad";
+    showNotice(error.message+" Se muestran los últimos datos recibidos.");
+    document.querySelectorAll("main section").forEach(s=>s.classList.add("stale"));}
   finally{busy=false;}
+  if(!down)document.querySelectorAll("main section").forEach(s=>s.classList.remove("stale"));
+}
+async function revoke(ws_id){
+  if(!confirm("¿Revocar las claves de "+ws_id+"? Quedará fuera de servicio hasta que vuelva a autenticarse."))return;
+  try{const result=await request("/api/revoke",{method:"POST",body:JSON.stringify({ws_id})});showNotice(result.message);await refresh();}
+  catch(error){showNotice("No se pudo revocar: "+error.message);}
 }
 async function command(action,ws_id){
   try{
