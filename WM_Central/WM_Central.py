@@ -235,8 +235,9 @@ class Central:
             if active:
                 self.weather_alerts.add(ws_id)
                 self._abort_pending(st, "alerta climática")
-                if not st.session:
-                    self.send_command(ws_id, "BLOCK")
+                if st.session:
+                    self._close_session(st, "BLOQUEO")
+                self.send_command(ws_id, "BLOCK")
                 self.log(f"{ws_id}: ALERTA climática de WM_W ({reason})")
             else:
                 self.weather_alerts.discard(ws_id)
@@ -875,6 +876,7 @@ class Central:
         except Exception as e:
             res = {"ok": False, "error": f"petición incorrecta: {e}"}
         return json.dumps(res, ensure_ascii=True)   # ascii: ningún byte de control en la trama
+
 
 def main():
     env = os.environ.get
