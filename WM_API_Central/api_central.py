@@ -133,6 +133,16 @@ class ApiHandler(BaseHTTPRequestHandler):
             )
             return
 
+        # WM_W: POST /api/weather/error  {"active": true|false, "message": "..."}
+        if ruta == ["api", "weather", "error"]:
+            if not self.autorizado("WEATHER_TOKEN", "WM_W"):
+                return
+            d = self.leer_json()
+            if not isinstance(d["active"], bool):
+                raise ValueError("active debe ser true o false")
+            self.llamar("WEATHER_ERROR", active=d["active"], message=str(d.get("message", "")))
+            return self.responder(200, {"ok": True})
+
         # Alias POST /api/ws/<ws_id>/revoke
         if len(ruta) == 4 and ruta[:2] == ["api", "ws"] and ruta[3] == "revoke":
             if not self.autorizado("ADMIN_TOKEN", "admin"):
