@@ -209,8 +209,7 @@ def menu_operario() -> None:
                 sys.stdout.flush()
             opcion = input().strip()
         except EOFError:
-            time.sleep(5)
-            continue
+            return
         if not opcion:
             imprimir_ayuda_engine()
             continue
@@ -425,19 +424,13 @@ def escuchar_monitor() -> None:
 def escuchar_kafka() -> None:
     global productor_kafka
     brokers = [f"{ip_kafka}:{port_kafka}"]
-    while True:
-        try:
-            productor_kafka = KafkaProducer(bootstrap_servers=brokers)
-            consumidor = KafkaConsumer(
-                TOPIC_WS_COMMANDS,
-                bootstrap_servers=brokers,
-                group_id=f"engine-{ID}",
-                enable_auto_commit=True,
-            )
-            break
-        except Exception as e:
-            log_engine(f"[KAFKA] Esperando a Kafka en {ip_kafka}:{port_kafka} ({e}). Reintentando en 5s...")
-            time.sleep(5)
+    productor_kafka = KafkaProducer(bootstrap_servers=brokers)
+    consumidor = KafkaConsumer(
+        TOPIC_WS_COMMANDS,
+        bootstrap_servers=brokers,
+        group_id=f"engine-{ID}",
+        enable_auto_commit=True,
+    )
     try:
         for registro in consumidor:
             if averia_engine.is_set():

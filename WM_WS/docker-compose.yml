@@ -166,3 +166,99 @@ services:
     container_name: engine_ws_12
     depends_on: [monitor-12]
     command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-12 6000 14.0
+
+  # ================= ESTACIÓN 13 =================
+  monitor-13:
+    <<: *monitor-base
+    container_name: monitor_ws_13
+    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_13 "Parque del Agua"
+
+  engine-13:
+    <<: *engine-base
+    container_name: engine_ws_13
+    depends_on: [monitor-13]
+    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-13 6000 16.5
+
+  # ================= ESTACIÓN 14 =================
+  monitor-14:
+    <<: *monitor-base
+    container_name: monitor_ws_14
+    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_14 "Plaza de los Patos"
+
+  engine-14:
+    <<: *engine-base
+    container_name: engine_ws_14
+    depends_on: [monitor-14]
+    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-14 6000 12.5
+
+  # ================= ESTACIÓN 15 =================
+  monitor-15:
+    <<: *monitor-base
+    container_name: monitor_ws_15
+    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_15 "Jardines del Turia"
+
+  engine-15:
+    <<: *engine-base
+    container_name: engine_ws_15
+    depends_on: [monitor-15]
+    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-15 6000 21.0
+
+  # ================= ESTACIÓN 16 =================
+  monitor-16:
+    <<: *monitor-base
+    container_name: monitor_ws_16
+    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_16 "Zona Este"
+
+  engine-16:
+    <<: *engine-base
+    container_name: engine_ws_16
+    depends_on: [monitor-16]
+    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-16 6000 15.0
+
+  # ================= ESTACIÓN 17 =================
+  monitor-17:
+    <<: *monitor-base
+    container_name: monitor_ws_17
+    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_17 "Parque de los Olivos"
+
+  engine-17:
+    <<: *engine-base
+    container_name: engine_ws_17
+    depends_on: [monitor-17]
+    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-17 6000 13.0
+
+  # ================= ESTACIÓN 18 =================
+  monitor-18:
+    <<: *monitor-base
+    container_name: monitor_ws_18
+    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_18 "Bulevar Norte"
+
+  engine-18:
+    <<: *engine-base
+    container_name: engine_ws_18
+    depends_on: [monitor-18]
+    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-18 6000 18.5
+
+  # ================= ESTACIÓN 19 =================
+  monitor-19:
+    <<: *monitor-base
+    container_name: monitor_ws_19
+    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_19 "Plaza de la Paz"
+
+  engine-19:
+    <<: *engine-base
+    container_name: engine_ws_19
+    depends_on: [monitor-19]
+    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-19 6000 11.5
+
+  # ================= ESTACIÓN 20 =================
+  monitor-20:
+    <<: *monitor-base
+    container_name: monitor_ws_20
+    command: python WM_WS_M.py 6000 caboose.proxy.rlwy.net 53982 WS_20 "Parque Tecnológico"
+
+  engine-20:
+    <<: *engine-base
+    container_name: engine_ws_20
+    depends_on: [monitor-20]
+    command: python WM_WS_E.py zephyr.proxy.rlwy.net 12362 monitor-20 6000 20.5
