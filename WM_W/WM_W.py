@@ -9,7 +9,7 @@ import requests
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 APP_NAME = "WM_W"
-POLL_INTERVAL = 30  # Consulta cada 4 segundos según especificación
+POLL_INTERVAL = 4  # Consulta cada 4 segundos según especificación
 CITY_CACHE_TTL = 60  # Evita HTTP 429 respetando el límite gratuito de OpenWeather (60 req/min)
 OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
 RAIN_CONDITIONS = {"Rain", "Drizzle", "Thunderstorm", "Snow"}
